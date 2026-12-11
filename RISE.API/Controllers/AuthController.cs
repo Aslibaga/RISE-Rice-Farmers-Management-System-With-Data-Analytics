@@ -380,6 +380,10 @@ public class AuthController : ControllerBase
         await _context.Database.ExecuteSqlRawAsync("DELETE FROM Notifications WHERE UserId = @uid", owner, cancellationToken);
         await _context.Database.ExecuteSqlRawAsync("DELETE FROM AuditLogs WHERE UserId = @uid", owner, cancellationToken);
 
+        // Clean up season settings so the next account starts fresh.
+        await _context.Database.ExecuteSqlRawAsync("DELETE FROM AppSettings WHERE [Key] IN ('ActiveSeason', 'SeasonStartedAtUtc', 'SeasonStartMonth', 'SeasonStartYear', 'SeasonHistory')", owner, cancellationToken);
+        await _context.Database.ExecuteSqlRawAsync("DELETE FROM AppSettings WHERE [Key] LIKE 'SeasonStartUtc:%'", owner, cancellationToken);
+
         // Remove user roles
         _context.UserRoles.RemoveRange(user.UserRoles);
         // Remove password reset tokens

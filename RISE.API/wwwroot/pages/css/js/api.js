@@ -971,15 +971,17 @@ async function renderRiseDashboard() {
     mainContent.innerHTML = `<div class="view-header"><div><p class="eyebrow">RICE FARMER ASSISTANCE</p><h2>Dashboard</h2><p>Live totals from farmer, distribution and utilization records.</p></div></div><div class="content-panel p-5">Loading dashboard data…</div>`;
     try {
         const d = await api.get("/reports/dashboard");
+        console.log("Dashboard data:", d);
         let seasonStartedAt = null;
         let allDistributions = [];
         try {
             const seasonInfo = await api.get("/monitoring-season");
+            console.log("Season info:", seasonInfo);
             if (seasonInfo?.startedAtUtc) seasonStartedAt = new Date(seasonInfo.startedAtUtc).getTime();
-        } catch {}
-        try { allDistributions = await api.get("/distributions") || []; } catch {}
+        } catch (e) { console.error("Season fetch error:", e); }
+        try { allDistributions = await api.get("/distributions") || []; } catch (e) { console.error("Distributions fetch error:", e); }
         let allSupplies = [];
-        try { allSupplies = await api.get("/supplies") || []; } catch {}
+        try { allSupplies = await api.get("/supplies") || []; } catch (e) { console.error("Supplies fetch error:", e); }
         const supplyCategory = new Map(allSupplies.map(supply => [Number(supply.supplyId), supply.categoryName || classifyAssistance(supply.name)]));
         const inSeason = row => !seasonStartedAt || new Date(parseApiDate(row.createdAtUtc)) >= seasonStartedAt;
         const distributedByUnit = [];
@@ -992,6 +994,7 @@ async function renderRiseDashboard() {
         let toMonitorFarmers = 0, overdueFarmers = 0, seasonStocked = 0, seasonDisposed = 0, seasonUsed = 0, seasonUnreported = 0, seasonRows = [];
         try {
             const utilizationRows = await api.get("/utilization") || [];
+            console.log("Utilization rows:", utilizationRows);
             const today = new Date().toISOString().slice(0, 10);
             seasonRows = utilizationRows.filter(row => seasonDistributionIds.has(Number(row.distributionId)));
             toMonitorFarmers = new Set(seasonRows

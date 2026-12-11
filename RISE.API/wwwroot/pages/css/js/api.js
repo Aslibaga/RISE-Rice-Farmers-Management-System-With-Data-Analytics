@@ -20,7 +20,7 @@ const api = {
 };
 
 async function apiRequest(endpoint, options = {}) {
-    const currentBase = window.RISE_API_BASE || "http://localhost:5000";
+    const currentBase = (window.RISE_API_BASE || "http://localhost:5000") + "/api";
     const url = `${currentBase}${endpoint}`;
     const method = options.method || "GET";
     const headers = new Headers(options.headers);

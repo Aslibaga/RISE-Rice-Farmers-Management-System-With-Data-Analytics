@@ -564,11 +564,6 @@ async function openDistributionModal(mode, id) {
     const readOnly = mode === "view";
     const defaultDate = new Date().toISOString().slice(0, 10);
     const supplyCategory = supplyId => supplies.find(s => Number(s.supplyId) === Number(supplyId))?.categoryName || "";
-    const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    const monthOptions = monthNames.map((name, index) => `<option value="${String(index + 1).padStart(2, "0")}">${name}</option>`).join("");
-    const currentDate = new Date();
-    const defaultTargetMonth = String(currentDate.getMonth() + 1).padStart(2, "0");
-    const defaultTargetYear = currentDate.getFullYear();
     const supplySelect = selectedId => `<option value="">Select assistance item...</option>${supplies.map(supply => `<option value="${supply.supplyId}" data-unit="${escapeHtml(supply.unitOfMeasure)}" data-category="${escapeHtml(supply.categoryName)}" data-stock="${supply.stockQuantity}"${Number(selectedId) === Number(supply.supplyId) ? " selected" : ""}>${escapeHtml(`${supply.name} (${supply.unitOfMeasure})`)}</option>`).join("")}`;
 
     document.getElementById("recordModalHost")?.remove();
@@ -682,8 +677,7 @@ async function openDistributionModal(mode, id) {
         const itemBody = document.getElementById("distributionItems");
         const appendItem = item => {
             const row = document.createElement("tr");
-            const targetDate = item?.targetMonitoringDate ? String(item.targetMonitoringDate) : `${defaultTargetYear}-${defaultTargetMonth}-01`;
-            const targetMonth = targetDate.slice(5, 7);
+            const targetDate = item?.targetMonitoringDate ? String(item.targetMonitoringDate) : defaultDate;
             row.innerHTML = `<td><select class="form-select" name="supplyId" required>${supplySelect(item?.supplyId)}</select></td>
                 <td class="distribution-category">${escapeHtml(supplyCategory(item?.supplyId) || "—")}</td>
                 <td><input class="form-control" name="quantity" type="number" min="0.001" step="0.001" value="${escapeHtml(item?.quantity ?? "")}" required>
@@ -691,12 +685,10 @@ async function openDistributionModal(mode, id) {
                     <div class="stock-feedback small" data-stock-feedback></div></td>
                 <td class="distribution-unit">${escapeHtml(item?.unitOfMeasure || "")}</td>
                 <td class="target-cell"><div class="target-controls">
-                    <div class="target-field"><span class="target-label">Month</span><select class="form-select form-select-sm" name="targetMonth" aria-label="Target month" title="Target month">${monthOptions}</select></div>
-                    <div class="target-field"><span class="target-label">Year</span><input class="form-control form-control-sm" name="targetYear" type="number" min="2000" max="2100" value="${escapeHtml(targetDate.slice(0, 4))}" aria-label="Target year" title="Target year"></div>
+                    <div class="target-field"><span class="target-label">Target monitoring date</span><input class="form-control form-control-sm" name="targetMonitoringDate" type="date" value="${escapeHtml(targetDate)}" aria-label="Target monitoring date" title="Target monitoring date"></div>
                 </div></td>
                 <td><button class="btn btn-sm btn-outline-danger" type="button" data-remove-item aria-label="Remove item"><i class="bi bi-trash"></i></button></td>`;
             itemBody.appendChild(row);
-            row.querySelector('[name="targetMonth"]').value = targetMonth;
             const select = row.querySelector('[name="supplyId"]');
             const quantityInput = row.querySelector('[name="quantity"]');
             const stockEl = row.querySelector("[data-stock-available]");
@@ -766,14 +758,10 @@ async function openDistributionModal(mode, id) {
                 showToast("Correct the invalid assistance item before saving.", "danger");
                 return;
             }
-            if (!rows.every(row => /^\d{4}$/.test(row.querySelector('[name="targetYear"]').value))) {
-                showToast("Enter a valid target monitoring year.", "danger");
-                return;
-            }
             const items = rows.map(row => ({
                 supplyId: Number(row.querySelector('[name="supplyId"]').value),
                 quantity: Number(row.querySelector('[name="quantity"]').value),
-                targetMonitoringDate: `${row.querySelector('[name="targetYear"]').value}-${row.querySelector('[name="targetMonth"]').value}-01`
+                targetMonitoringDate: row.querySelector('[name="targetMonitoringDate"]').value || null
             }));
             if (new Set(items.map(item => item.supplyId)).size !== items.length) {
                 showToast("Each supply can only appear once in a distribution.", "danger");
@@ -2139,9 +2127,11 @@ function confirmMarkSeasonDone(activeSeason, newSeason, onConfirm) {
 }
 
 async function openSeasonModal() {
-    let seasonInfo = null;
+    let seasonInfo = null, farmers = null;
     try { seasonInfo = await api.get("/monitoring-season"); } catch { seasonInfo = null; }
-    if (!seasonInfo?.activeSeason) {
+    try { farmers = await api.get("/farmers"); } catch { farmers = null; }
+    const hasFarmers = Array.isArray(farmers) && farmers.length > 0;
+    if (!seasonInfo?.activeSeason || !hasFarmers) {
         // First season for this account: nothing to archive, go straight to setup.
         showSeasonForm(seasonInfo, true);
         return;
@@ -2196,6 +2186,39 @@ function showSeasonForm(seasonInfo, firstSeason = false) {
             showToast(error.message, "danger");
         }
     });
+}
+
+// A brand-new account has no records and no season yet: ask to set up the
+// first cropping season before recording distributions.
+async function askCreateFirstSeason() {
+    if (sessionStorage.getItem("rise_first_season_dismissed") === "1") return;
+    let seasonInfo, farmers;
+    try {
+        seasonInfo = await api.get("/monitoring-season");
+        farmers = await api.get("/farmers");
+    } catch { return; }
+    // A new account with no farmers has no records yet. A system-wide
+    // ActiveSeason left over from prior setup does not count as this user's data.
+    const hasFarmers = Array.isArray(farmers) && farmers.length > 0;
+    if (hasFarmers && seasonInfo?.activeSeason) return;
+    document.getElementById("firstSeasonPromptHost")?.remove();
+    const host = document.createElement("div");
+    host.id = "firstSeasonPromptHost";
+    host.innerHTML = `<div class="modal fade" id="firstSeasonPrompt" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false"><div class="modal-dialog modal-dialog-centered"><div class="modal-content season-confirm"><div class="season-confirm-body"><span class="season-confirm-icon"><i class="bi bi-calendar-plus"></i></span><p class="season-confirm-eyebrow">Set up your first cropping season</p><h4 class="season-confirm-title">No season has been created yet.</h4><p class="season-confirm-text">This is a new account with no records. Create your first cropping season before recording distributions.</p></div><div class="modal-footer"><button class="btn btn-light" id="firstSeasonCancel">Not now</button><button class="btn btn-success" id="firstSeasonCreate">Create season</button></div></div></div></div>`;
+    document.body.appendChild(host);
+    const modal = new bootstrap.Modal(document.getElementById("firstSeasonPrompt"));
+    modal.show();
+    document.getElementById("firstSeasonCreate").addEventListener("click", () => {
+        modal.hide();
+        host.remove();
+        openSeasonModal();
+    });
+    document.getElementById("firstSeasonCancel").addEventListener("click", () => {
+        sessionStorage.setItem("rise_first_season_dismissed", "1");
+        modal.hide();
+        host.remove();
+    });
+    host.querySelector(".modal").addEventListener("hidden.bs.modal", () => host.remove());
 }
 
 function formatSeasonLabel(value) {

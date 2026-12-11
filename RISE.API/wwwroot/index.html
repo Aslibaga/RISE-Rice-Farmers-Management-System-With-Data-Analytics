@@ -284,6 +284,13 @@
                 if (profileRole) profileRole.textContent = user.role || "DA Officer";
             });
 
+            // A brand-new account has no records and no season yet: ask to set up the first cropping season,
+            // but only right after registration (flag carried over from signup.html via sessionStorage).
+            if (sessionStorage.getItem("rise_show_season_prompt") === "1") {
+                sessionStorage.removeItem("rise_show_season_prompt");
+                askCreateFirstSeason();
+            }
+
             // Sidebar logout handler
             const sidebarLogoutBtn = document.getElementById("sidebarLogoutBtn");
             const logoutModal = new bootstrap.Modal(document.getElementById("logoutModal"));

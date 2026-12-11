@@ -565,6 +565,7 @@
                     );
                     showSuccess("Account created successfully! Redirecting to sign in…");
                     setLoading(false);
+                    sessionStorage.setItem("rise_show_season_prompt", "1");
                     setTimeout(() => {
                         window.location.href = "login.html";
                     }, 1500);

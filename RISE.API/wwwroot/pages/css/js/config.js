@@ -1,13 +1,41 @@
 /*
  * RISE – Runtime configuration.
  * The API base URL can be changed from Settings or by an installer without editing source files.
+ * If the stored URL is unreachable, fall back to the default localhost:5000.
  */
 (function () {
     const DEFAULT_API_BASE = "http://localhost:5000";
     const STORAGE_KEY = "rise_api_base";
     let configured = null;
     try { configured = localStorage.getItem(STORAGE_KEY); } catch {}
-    window.RISE_API_BASE = (configured || DEFAULT_API_BASE).replace(/\/$/, "");
+    const candidate = (configured || DEFAULT_API_BASE).replace(/\/$/, "");
+
+    async function testConnection(baseUrl) {
+        try {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 3000);
+            const res = await fetch(`${baseUrl}/api/auth/admin-exists`, {
+                method: "GET",
+                signal: controller.signal,
+                cache: "no-cache"
+            });
+            clearTimeout(timeout);
+            // 401 means the API is up but needs auth; treat as reachable.
+            return res.ok || res.status === 401;
+        } catch {
+            return false;
+        }
+    }
+
+    (async function init() {
+        let working = candidate;
+        if (!(await testConnection(candidate))) {
+            working = DEFAULT_API_BASE;
+            try { localStorage.setItem(STORAGE_KEY, working); } catch {}
+        }
+        window.RISE_API_BASE = working.replace(/\/$/, "");
+    })();
+
     window.RISE_setApiBase = function (url) {
         const clean = String(url || "").trim().replace(/\/$/, "");
         if (!/^https?:\/\//i.test(clean)) return false;

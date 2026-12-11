@@ -1362,6 +1362,14 @@ body.sidebar-collapsed .app-shell {
     word-wrap: break-word;
 }
 
+.reports-barangay-table { table-layout: fixed; }
+.reports-barangay-table th:first-child,
+.reports-barangay-table td:first-child {
+    width: 50%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .table tbody tr {
     transition: background 0.2s ease;
 }
@@ -1423,6 +1431,9 @@ body.sidebar-collapsed .app-shell {
 .farmers-table td.action-buttons .btn { vertical-align: middle; margin: 0 2px; white-space: nowrap; }
 .farmers-table col.col-distributions { width: 110px; }
 .farmers-table col.col-dist-date { width: 150px; }
+.farmers-table col.col-dist-season { width: 110px; }
+.farmers-table col.col-dist-season { width: 110px; }
+.farmers-table col.col-dist-season { width: 110px; }
 .farmers-table col.col-dist-category { width: 140px; }
 .farmers-table col.col-dist-unit { width: 90px; }
 .farmers-table col.col-dist-ref { width: 150px; }

@@ -13,6 +13,8 @@ namespace RISE.API.Controllers;
 [Authorize(Policy = "AnyAuthenticated")]
 public sealed class MonitoringSeasonController : ControllerBase
 {
+    private int OwnerId => OwnerScope.UserId(User);
+
     private readonly RiseDbContext _context;
     private readonly RISE.API.Services.NotificationService _notifications;
 
@@ -23,10 +25,7 @@ public sealed class MonitoringSeasonController : ControllerBase
     }
 
     private async Task<string> ActiveSeasonAsync(CancellationToken ct) =>
-        (await _context.AppSettings.AsNoTracking()
-            .Where(setting => setting.Key == "ActiveSeason")
-            .Select(setting => setting.Value)
-            .FirstOrDefaultAsync(ct)) ?? string.Empty;
+        await SeasonSettingsHelper.GetActiveSeasonAsync(_context, OwnerId, ct) ?? string.Empty;
 
     private async Task<string> SettingAsync(string key, string fallback, CancellationToken ct) =>
         (await _context.AppSettings.AsNoTracking()
@@ -34,15 +33,15 @@ public sealed class MonitoringSeasonController : ControllerBase
             .Select(setting => setting.Value).FirstOrDefaultAsync(ct)) ?? fallback;
 
     private async Task<int> StartMonthAsync(CancellationToken ct) =>
-        int.TryParse(await SettingAsync("SeasonStartMonth", DateTime.Today.Month.ToString(), ct), out var month) && month >= 1 && month <= 12
+        int.TryParse(await SettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartMonth", OwnerId), DateTime.Today.Month.ToString(), ct), out var month) && month >= 1 && month <= 12
             ? month : DateTime.Today.Month;
 
     private async Task<int> StartYearAsync(CancellationToken ct) =>
-        int.TryParse(await SettingAsync("SeasonStartYear", DateTime.Today.Year.ToString(), ct), out var year) ? year : DateTime.Today.Year;
+        int.TryParse(await SettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartYear", OwnerId), DateTime.Today.Year.ToString(), ct), out var year) ? year : DateTime.Today.Year;
 
     private async Task<DateTime?> StartedAtAsync(CancellationToken ct)
     {
-        var value = await SettingAsync("SeasonStartedAtUtc", "", ct);
+        var value = await SettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartedAtUtc", OwnerId), "", ct);
         return DateTime.TryParse(value, out var parsed) ? parsed : null;
     }
 
@@ -81,15 +80,21 @@ public sealed class MonitoringSeasonController : ControllerBase
 
         var oldSeason = await ActiveSeasonAsync(ct);
         if (string.Equals(oldSeason, season, StringComparison.Ordinal))
-            return Ok(await SeasonDtoAsync(season, ct));
+            return Conflict("This season is already active. Choose a new season.");
+
+        if ((await SeasonListAsync(ct)).Contains(season))
+            return Conflict("This season already exists. Choose a different season.");
 
         await using var transaction = await _context.Database.BeginTransactionAsync(ct);
         var alreadyArchived = !string.IsNullOrEmpty(oldSeason) && await _context.UtilizationSeasonRecords
-            .AnyAsync(record => record.SeasonKey == oldSeason, ct);
+            .AnyAsync(record => record.SeasonKey == oldSeason &&
+                record.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId, ct);
         // A first season has nothing to archive.
         if (!string.IsNullOrEmpty(oldSeason) && !alreadyArchived)
         {
             var openRecords = await _context.UtilizationMonitorings.AsNoTracking()
+                .Where(record => record.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId &&
+                    record.DistributionItem.Distribution.SeasonKey == oldSeason)
                 .Select(u => new
                 {
                     u.DistributionItemId,
@@ -118,23 +123,26 @@ public sealed class MonitoringSeasonController : ControllerBase
             await _context.SaveChangesAsync(ct);
             var archivedIds = openRecords.Select(record => record.DistributionItemId).ToList();
             await _context.UtilizationMonitorings
-                .Where(record => archivedIds.Contains(record.DistributionItemId))
+                .Where(record => archivedIds.Contains(record.DistributionItemId) &&
+                    record.DistributionItem.Distribution.SeasonKey == oldSeason)
                 .ExecuteDeleteAsync(ct);
         }
         var switchTimeUtc = DateTime.UtcNow;
-        var previousStart = await SettingAsync("SeasonStartedAtUtc", "", ct);
-        if (!string.IsNullOrEmpty(oldSeason) && string.IsNullOrEmpty(await SettingAsync($"SeasonStartUtc:{oldSeason}", "", ct)))
-            await SetSettingAsync($"SeasonStartUtc:{oldSeason}", previousStart, ct);
+        var previousStart = await SettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartedAtUtc", OwnerId), "", ct);
+        var oldSeasonStartKey = SeasonSettingsHelper.OwnerKey($"SeasonStartUtc:{oldSeason}", OwnerId);
+        if (!string.IsNullOrEmpty(oldSeason) && string.IsNullOrEmpty(await SettingAsync(oldSeasonStartKey, "", ct)))
+            await SetSettingAsync(oldSeasonStartKey, previousStart, ct);
 
         var seasons = (await SeasonListAsync(ct)).ToList();
-        foreach (var key in new[] { oldSeason, season })
-            if (!string.IsNullOrEmpty(key) && !seasons.Contains(key)) seasons.Add(key);
-        await SetSettingAsync("SeasonHistory", string.Join(",", seasons.OrderBy(value => value)), ct);
-        await SetSettingAsync("ActiveSeason", season, ct);
-        if (request.StartMonth.HasValue) await SetSettingAsync("SeasonStartMonth", request.StartMonth.Value.ToString(), ct);
-        if (request.StartYear.HasValue) await SetSettingAsync("SeasonStartYear", request.StartYear.Value.ToString(), ct);
-        await SetSettingAsync("SeasonStartedAtUtc", switchTimeUtc.ToString("o"), ct);
-        await SetSettingAsync($"SeasonStartUtc:{season}", switchTimeUtc.ToString("o"), ct);
+        if (!seasons.Contains(season)) seasons.Add(season);
+        await SetSettingAsync($"SeasonHistory:{OwnerId}", string.Join(",", seasons.OrderBy(value => value)), ct);
+        await SetSettingAsync(SeasonSettingsHelper.OwnerKey("ActiveSeason", OwnerId), season, ct);
+        if (request.StartMonth.HasValue)
+            await SetSettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartMonth", OwnerId), request.StartMonth.Value.ToString(), ct);
+        if (request.StartYear.HasValue)
+            await SetSettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartYear", OwnerId), request.StartYear.Value.ToString(), ct);
+        await SetSettingAsync(SeasonSettingsHelper.OwnerKey("SeasonStartedAtUtc", OwnerId), switchTimeUtc.ToString("o"), ct);
+        await SetSettingAsync(SeasonSettingsHelper.OwnerKey($"SeasonStartUtc:{season}", OwnerId), switchTimeUtc.ToString("o"), ct);
         await _context.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         var message = string.IsNullOrEmpty(oldSeason)
@@ -149,6 +157,7 @@ public sealed class MonitoringSeasonController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<SeasonHistoryDto>>> History([FromQuery] string? season, CancellationToken ct)
     {
         var query = _context.UtilizationSeasonRecords.AsNoTracking()
+            .Where(record => record.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId)
             .AsQueryable();
         if (!string.IsNullOrWhiteSpace(season))
             query = query.Where(record => record.SeasonKey == season.Trim());
@@ -173,12 +182,20 @@ public sealed class MonitoringSeasonController : ControllerBase
 
     private async Task<IReadOnlyList<string>> SeasonListAsync(CancellationToken ct)
     {
-        var active = await ActiveSeasonAsync(ct);
-        var stored = await SettingAsync("SeasonHistory", "", ct);
+        var stored = await SettingAsync($"SeasonHistory:{OwnerId}", "", ct);
         var archived = await _context.UtilizationSeasonRecords.AsNoTracking()
+            .Where(record => record.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId)
             .Select(record => record.SeasonKey).Distinct().ToListAsync(ct);
+        var distributionSeasons = await _context.Distributions.AsNoTracking()
+            .Where(distribution => distribution.Farmer.OwnerUserId == OwnerId)
+            .Select(distribution => distribution.SeasonKey)
+            .Distinct()
+            .ToListAsync(ct);
+
+        var activeSeason = await ActiveSeasonAsync(ct);
         return stored.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Concat(new[] { active }).Concat(archived)
+            .Concat(archived).Concat(distributionSeasons)
+            .Concat(string.IsNullOrWhiteSpace(activeSeason) ? Array.Empty<string>() : new[] { activeSeason })
             .Distinct().OrderBy(value => value).ToList();
     }
 }

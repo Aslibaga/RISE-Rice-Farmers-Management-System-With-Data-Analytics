@@ -43,7 +43,7 @@
     ],
     "electronDist": "node_modules/electron/dist",
     "win": {
-      "requestedExecutionLevel": "requireAdministrator",
+      "requestedExecutionLevel": "asInvoker",
       "target": [
         {
           "target": "nsis",

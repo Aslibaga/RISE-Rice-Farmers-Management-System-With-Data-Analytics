@@ -43,6 +43,7 @@ public class Distribution
     public int? CreatedByUserId { get; set; }
     public string? ReferenceNumber { get; set; }
     public DateOnly DistributionDate { get; set; }
+    public string SeasonKey { get; set; } = string.Empty;
     public string Status { get; set; } = "Draft";
     public string? Notes { get; set; }
     public DateTime CreatedAtUtc { get; set; }

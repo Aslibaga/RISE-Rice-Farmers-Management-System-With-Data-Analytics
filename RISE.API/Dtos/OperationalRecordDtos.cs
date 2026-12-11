@@ -158,6 +158,7 @@ public sealed record DistributionHistoryItemDto(
     int SupplyId,
     string? ReferenceNumber,
     DateOnly DistributionDate,
+    string SeasonKey,
     string Status,
     decimal Quantity,
     string SupplyName,

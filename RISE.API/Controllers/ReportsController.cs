@@ -22,19 +22,45 @@ public sealed class ReportsController : ControllerBase
     }
 
     [HttpGet("dashboard")]
-    public async Task<ActionResult<object>> GetDashboard(CancellationToken cancellationToken)
+    public async Task<ActionResult<object>> GetDashboard(
+        [FromQuery] string? season,
+        CancellationToken cancellationToken)
     {
         var totalFarmers = await _context.Farmers.CountAsync(f => f.IsActive && f.OwnerUserId == OwnerId, cancellationToken);
-        var receivedFarmerIds = _context.Distributions
-            .Where(d => d.Status == "Distributed" && d.Farmer.IsActive && d.Farmer.OwnerUserId == OwnerId && d.Items.Any())
+        var selectedSeason = season?.Trim();
+        if (string.IsNullOrWhiteSpace(selectedSeason))
+            selectedSeason = await SeasonSettingsHelper.GetActiveSeasonAsync(_context, OwnerId, cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(selectedSeason))
+        {
+            if (!DistributionScheduleHelper.GetSeasonDateRange(selectedSeason).HasValue)
+                return BadRequest("Season must use the YYYY-Wet or YYYY-Dry format.");
+        }
+
+        var completedDistributions = _context.Distributions.AsNoTracking()
+            .Where(d => d.Status == "Distributed" &&
+                d.Farmer.OwnerUserId == OwnerId && d.Items.Any());
+        var distributedItems = _context.DistributionItems.AsNoTracking()
+            .Where(i => i.Distribution.Status == "Distributed" &&
+                i.Distribution.Farmer.OwnerUserId == OwnerId);
+        var utilization = _context.UtilizationMonitorings.AsNoTracking()
+            .Where(u => u.DistributionItem.Distribution.Status == "Distributed" &&
+                u.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId);
+        if (!string.IsNullOrWhiteSpace(selectedSeason))
+        {
+            completedDistributions = completedDistributions.Where(d => d.SeasonKey == selectedSeason);
+            distributedItems = distributedItems.Where(i => i.Distribution.SeasonKey == selectedSeason);
+            utilization = utilization.Where(u => u.DistributionItem.Distribution.SeasonKey == selectedSeason);
+        }
+
+        var receivedFarmerIds = completedDistributions
+            .Where(d => d.Farmer.IsActive)
             .Select(d => d.FarmerId).Distinct();
         var receivedFarmers = await receivedFarmerIds.CountAsync(cancellationToken);
-        var distributedItems = _context.DistributionItems
-            .Where(i => i.Distribution.Status == "Distributed" && i.Distribution.Farmer.OwnerUserId == OwnerId);
         var distributed = await distributedItems.SumAsync(i => (decimal?)i.Quantity, cancellationToken) ?? 0;
-        var used = await _context.UtilizationMonitorings.Where(u => u.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId).SumAsync(x => x.QuantityUsed ?? 0m, cancellationToken);
-        var stocked = await _context.UtilizationMonitorings.Where(u => u.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId).SumAsync(x => x.QuantityStillStocked ?? 0m, cancellationToken);
-        var disposed = await _context.UtilizationMonitorings.Where(u => u.DistributionItem.Distribution.Farmer.OwnerUserId == OwnerId).SumAsync(x => x.QuantityDisposed ?? 0m, cancellationToken);
+        var used = await utilization.SumAsync(x => x.QuantityUsed ?? 0m, cancellationToken);
+        var stocked = await utilization.SumAsync(x => x.QuantityStillStocked ?? 0m, cancellationToken);
+        var disposed = await utilization.SumAsync(x => x.QuantityDisposed ?? 0m, cancellationToken);
         var unreported = await distributedItems
             .SumAsync(i => (decimal?)i.Quantity - (decimal?)(
                 i.UtilizationMonitoring == null ? 0m :
@@ -47,10 +73,14 @@ public sealed class ReportsController : ControllerBase
             new { name = "Received", count = receivedFarmers },
             new { name = "Not yet received", count = Math.Max(0, totalFarmers - receivedFarmers) }
         };
-        var byType = await distributedItems.GroupBy(i => i.Supply.Name)
-            .Select(g => new { name = g.Key, quantity = g.Sum(i => i.Quantity) })
+        var byType = await distributedItems.GroupBy(i => new
+            {
+                name = i.Supply.Category.Name,
+                unit = i.Supply.UnitOfMeasure
+            })
+            .Select(g => new { g.Key.name, g.Key.unit, quantity = g.Sum(i => i.Quantity) })
             .OrderByDescending(x => x.quantity).ToListAsync(cancellationToken);
-        var byBarangay = await _context.Distributions.Where(d => d.Status == "Distributed" && d.Farmer.OwnerUserId == OwnerId)
+        var byBarangay = await completedDistributions
             .GroupBy(d => d.Farmer.Barangay ?? "Unspecified")
             .Select(g => new { name = g.Key, count = g.Select(x => x.FarmerId).Distinct().Count() })
             .OrderByDescending(x => x.count).ToListAsync(cancellationToken);
@@ -70,24 +100,6 @@ public sealed class ReportsController : ControllerBase
         });
     }
 
-    private async Task<(DateTime? Start, DateTime? End)> SeasonRangeAsync(string? season, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(season)) return (null, null);
-        var starts = await _context.AppSettings.AsNoTracking()
-            .Where(setting => setting.Key.StartsWith("SeasonStartUtc:"))
-            .Select(setting => new { setting.Key, setting.Value })
-            .ToListAsync(ct);
-        var map = starts
-            .Where(item => DateTime.TryParse(item.Value, out _))
-            .ToDictionary(
-                item => item.Key["SeasonStartUtc:".Length..],
-                item => DateTime.Parse(item.Value),
-                StringComparer.OrdinalIgnoreCase);
-        if (!map.TryGetValue(season.Trim(), out var start)) return (null, null);
-        var next = map.Values.Where(value => value > start).OrderBy(value => value).FirstOrDefault();
-        return (start, next == default ? null : next);
-    }
-
     [HttpGet("summary")]
     public async Task<ActionResult<object>> GetAssistanceSummary(
         [FromQuery] DateOnly? from, [FromQuery] DateOnly? to,
@@ -98,12 +110,11 @@ public sealed class ReportsController : ControllerBase
         if (from.HasValue && to.HasValue && from.Value > to.Value)
             return BadRequest("The start date must be on or before the end date.");
         var distributions = _context.Distributions.Where(d => d.Status == "Distributed" && d.Farmer.OwnerUserId == OwnerId);
-        var seasonRange = await SeasonRangeAsync(season, ct);
-        if (seasonRange.Start.HasValue)
+        if (!string.IsNullOrWhiteSpace(season))
         {
-            distributions = distributions.Where(d => d.CreatedAtUtc >= seasonRange.Start.Value);
-            if (seasonRange.End.HasValue)
-                distributions = distributions.Where(d => d.CreatedAtUtc < seasonRange.End.Value);
+            if (!DistributionScheduleHelper.GetSeasonDateRange(season).HasValue)
+                return BadRequest("Season must use the YYYY-Wet or YYYY-Dry format.");
+            distributions = distributions.Where(d => d.SeasonKey == season.Trim());
         }
         if (from.HasValue) distributions = distributions.Where(d => d.DistributionDate >= from.Value);
         if (to.HasValue) distributions = distributions.Where(d => d.DistributionDate <= to.Value);
@@ -120,7 +131,9 @@ public sealed class ReportsController : ControllerBase
             i.DistributionItemId, i.DistributionId, i.Distribution.DistributionDate,
             i.Distribution.CreatedAtUtc,
             Farmer = i.Distribution.Farmer.FullName, Barangay = i.Distribution.Farmer.Barangay,
-            Item = i.Supply.Name, Unit = i.Supply.UnitOfMeasure, i.Quantity,
+            Item = i.Supply.Name,
+            CategoryName = i.Supply.Category == null ? null : i.Supply.Category.Name,
+            Unit = i.Supply.UnitOfMeasure, i.Quantity,
             Used = i.UtilizationMonitoring == null ? (decimal?)null : i.UtilizationMonitoring.QuantityUsed,
             Stocked = i.UtilizationMonitoring == null ? (decimal?)null : i.UtilizationMonitoring.QuantityStillStocked,
             Disposed = i.UtilizationMonitoring == null ? (decimal?)null : i.UtilizationMonitoring.QuantityDisposed

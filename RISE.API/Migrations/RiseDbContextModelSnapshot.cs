@@ -16,7 +16,7 @@ partial class RiseDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261209231846_AddSeasonStartKeys";
+    public override string LastMigrationId => "20261211150820_PersistDistributionSeason";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -170,6 +170,11 @@ partial class RiseDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(80)
                     .HasColumnType("nvarchar(80)");
 
+                b.Property<string>("SeasonKey")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
@@ -190,6 +195,8 @@ partial class RiseDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ReferenceNumber")
                     .IsUnique()
                     .HasFilter("[ReferenceNumber] IS NOT NULL");
+
+                b.HasIndex("SeasonKey");
 
                 b.ToTable("Distributions", t =>
                     {

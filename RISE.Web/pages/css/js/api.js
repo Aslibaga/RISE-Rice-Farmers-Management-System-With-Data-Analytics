@@ -265,7 +265,9 @@ async function renderDistributionModule(errorMessage = "") {
 
     const summaryFarmers = summaries.length;
     const summaryBarangays = new Set(summaries.map(row => row.barangay).filter(Boolean)).size;
-    const summaryAssisted = summaries.filter(row => Number(row.totalDistributions || 0) > 0).length;
+    const summaryAssisted = new Set(summaries
+        .filter(row => Number(row.totalDistributions || 0) > 0)
+        .map(row => Number(row.farmerId))).size;
 
     mainContent.innerHTML = `
         <div class="view-header">
@@ -427,12 +429,12 @@ async function renderFarmerDistributionHistory(farmerId) {
             if (historyState.category && item.categoryName !== historyState.category) return false;
             const term = historyState.search.trim().toLowerCase();
             if (!term) return true;
-            return [item.referenceNumber, item.supplyName, item.categoryName, item.unitOfMeasure, item.remarks]
+            return [item.referenceNumber, item.seasonKey, item.supplyName, item.categoryName, item.unitOfMeasure, item.remarks]
                 .filter(Boolean).some(value => String(value).toLowerCase().includes(term));
         });
         visibleHistoryRows = items;
         if (!items.length) {
-            body.innerHTML = `<tr><td colspan="7" class="empty-state"><i class="bi bi-inbox"></i>No matching distribution history</td></tr>`;
+            body.innerHTML = `<tr><td colspan="8" class="empty-state"><i class="bi bi-inbox"></i>No matching distribution history</td></tr>`;
             return;
         }
         body.innerHTML = items.map(item => {
@@ -441,6 +443,7 @@ async function renderFarmerDistributionHistory(farmerId) {
             const reference = item.referenceNumber ? String(item.referenceNumber) : `#${item.distributionId ?? ""}`;
             return `<tr>
                 <td class="tl">${escapeHtml(item.distributionDate ?? "")}</td>
+                <td class="tl col-text-nowrap">${escapeHtml(item.seasonKey || "—")}</td>
                 <td class="tl col-text-wrap">${escapeHtml(item.supplyName || "—")}</td>
                 <td class="tl col-text-wrap">${escapeHtml(item.categoryName || "—")}</td>
                 <td class="tc col-text-nowrap">${escapeHtml(item.quantity ?? 0)}</td>
@@ -479,11 +482,11 @@ async function renderFarmerDistributionHistory(farmerId) {
             <div class="table-responsive">
                 <table class="table align-middle mb-0 farmers-table">
                     <colgroup>
-                        <col class="col-dist-date"><col class="col-dist-supply"><col class="col-dist-category"><col class="col-dist-quantity"><col class="col-dist-unit"><col class="col-dist-status"><col class="col-dist-actions"></colgroup>
+                        <col class="col-dist-date"><col class="col-dist-season"><col class="col-dist-supply"><col class="col-dist-category"><col class="col-dist-quantity"><col class="col-dist-unit"><col class="col-dist-status"><col class="col-dist-actions"></colgroup>
                     <thead><tr>
-                        <th class="tl">Date</th><th class="tl">Supply</th><th class="tl">Category</th><th class="tc">Quantity</th><th class="tc">Unit</th><th class="tc">Status</th><th class="tc">Actions</th>
+                        <th class="tl">Date</th><th class="tl">Season</th><th class="tl">Supply</th><th class="tl">Category</th><th class="tc">Quantity</th><th class="tc">Unit</th><th class="tc">Status</th><th class="tc">Actions</th>
                     </tr></thead>
-                    <tbody id="farmerHistoryTableBody"><tr><td colspan="7" class="empty-state">Loading distribution history...</td></tr></tbody>
+                    <tbody id="farmerHistoryTableBody"><tr><td colspan="8" class="empty-state">Loading distribution history...</td></tr></tbody>
                 </table>
             </div>
         </section>
@@ -515,21 +518,23 @@ async function renderFarmerDistributionHistory(farmerId) {
             title: "Individual assistance transactions",
             emptyMessage: "No records available for the selected report criteria.",
             columns: [
-                { key: "date", label: "Distribution date", width: "18%" },
-                { key: "supply", label: "Assistance item", width: "30%" },
-                { key: "category", label: "Category", width: "20%" },
-                { key: "quantity", label: "Quantity", align: "right", width: "16%" },
-                { key: "unit", label: "Unit", align: "center", width: "16%" }
+                { key: "date", label: "Distribution date", width: "16%" },
+                { key: "season", label: "Season", width: "12%" },
+                { key: "supply", label: "Assistance item", width: "26%" },
+                { key: "category", label: "Category", width: "18%" },
+                { key: "quantity", label: "Quantity", align: "right", width: "14%" },
+                { key: "unit", label: "Unit", align: "center", width: "14%" }
             ],
             rows: visibleHistoryRows.map(item => ({
                 date: item.distributionDate || "—",
+                season: item.seasonKey || "—",
                 supply: item.supplyName || "—",
                 category: item.categoryName || "—",
                 quantity: Number(item.quantity || 0).toLocaleString(),
                 unit: item.unitOfMeasure || "—"
             })),
             totals: [
-                { value: `Total Items: ${visibleHistoryRows.length}`, colspan: 5 }
+                { value: `Total Items: ${visibleHistoryRows.length}`, colspan: 6 }
             ]
         }],
         signatures: ["Prepared by", "Received by"]
@@ -856,11 +861,10 @@ function openQuantityDetailsModal(title, rows, quantityLabel) {
 
 async function openDistributedQuantityModal() {
     try {
-        const [distributions, supplies, seasonInfo] = await Promise.all([api.get("/distributions"), api.get("/supplies"), api.get("/monitoring-season").catch(() => null)]);
-        const startedAt = seasonInfo?.startedAtUtc ? new Date(seasonInfo.startedAtUtc).getTime() : null;
+        const [distributions, supplies] = await Promise.all([api.get("/distributions"), api.get("/supplies")]);
         const categories = new Map((supplies || []).map(supply => [Number(supply.supplyId), supply.categoryName || "—"]));
-        const rows = (distributions || []).filter(distribution =>
-            !startedAt || parseApiDate(distribution.createdAtUtc) >= startedAt)
+        const rows = (distributions || [])
+            .filter(distribution => distribution.status === "Distributed" && (distribution.items || []).length > 0)
             .flatMap(distribution => (distribution.items || []).map(item => ({
             item: item.supplyName || "—",
             category: categories.get(Number(item.supplyId)) || "—",
@@ -875,16 +879,15 @@ async function openDistributedQuantityModal() {
 }
 
 async function loadSeasonUtilizationRows() {
-    const [utilization, distributions, seasonInfo] = await Promise.all([
-        api.get("/utilization"), api.get("/distributions"), api.get("/monitoring-season").catch(() => null)
+    const [utilization, distributions] = await Promise.all([
+        api.get("/utilization"), api.get("/distributions")
     ]);
-    const startedAt = seasonInfo?.startedAtUtc ? new Date(seasonInfo.startedAtUtc).getTime() : null;
-    const created = new Map((distributions || []).map(row => [Number(row.distributionId), row.createdAtUtc]));
+    const completedDistributionIds = new Set((distributions || [])
+        .filter(row => row.status === "Distributed" && (row.items || []).length > 0)
+        .map(row => Number(row.distributionId)));
     const dates = new Map((distributions || []).map(row => [Number(row.distributionId), row.distributionDate]));
-    return (utilization || []).filter(row => {
-        const value = created.get(Number(row.distributionId));
-        return !startedAt || (value && parseApiDate(value) >= startedAt);
-    }).map(row => ({
+    return (utilization || []).filter(row =>
+        completedDistributionIds.has(Number(row.distributionId))).map(row => ({
         item: row.itemName || "—",
         category: row.categoryName || "—",
         unit: row.unit || "—",
@@ -941,11 +944,9 @@ function openFarmerListModal(title, rows) {
 
 async function openNotReceivedFarmersModal() {
     try {
-        const [farmers, distributions, seasonInfo] = await Promise.all([api.get("/farmers"), api.get("/distributions"), api.get("/monitoring-season")]);
-        const startedAt = seasonInfo?.startedAtUtc ? new Date(seasonInfo.startedAtUtc).getTime() : null;
-        const inSeason = row => !startedAt || parseApiDate(row.createdAtUtc) >= startedAt;
+        const [farmers, distributions] = await Promise.all([api.get("/farmers"), api.get("/distributions")]);
         const received = new Set((distributions || [])
-            .filter(row => row.status === "Distributed" && inSeason(row))
+            .filter(row => row.status === "Distributed" && (row.items || []).length > 0)
             .map(row => Number(row.farmerId)));
         const rows = (farmers || []).filter(farmer => !received.has(Number(farmer.farmerId))).map(farmer => ({
             lastName: farmer.lastName || "—",
@@ -970,57 +971,41 @@ function distributedPercentage(distributed, supplies) {
 async function renderRiseDashboard() {
     mainContent.innerHTML = `<div class="view-header"><div><p class="eyebrow">RICE FARMER ASSISTANCE</p><h2>Dashboard</h2><p>Live totals from farmer, distribution and utilization records.</p></div></div><div class="content-panel p-5">Loading dashboard data…</div>`;
     try {
-        const d = await api.get("/reports/dashboard");
-        let seasonStartedAt = null;
-        let allDistributions = [];
-        try {
-            const seasonInfo = await api.get("/monitoring-season");
-            if (seasonInfo?.startedAtUtc) seasonStartedAt = new Date(seasonInfo.startedAtUtc).getTime();
-        } catch {}
-        try { allDistributions = await api.get("/distributions") || []; } catch {}
-        let allSupplies = [];
-        try { allSupplies = await api.get("/supplies") || []; } catch {}
-        const supplyCategory = new Map(allSupplies.map(supply => [Number(supply.supplyId), supply.categoryName || classifyAssistance(supply.name)]));
-        const inSeason = row => !seasonStartedAt || new Date(parseApiDate(row.createdAtUtc)) >= seasonStartedAt;
-        const distributedByUnit = [];
-        allDistributions.filter(inSeason).forEach(distribution =>
-            (distribution.items || []).forEach(item => distributedByUnit.push([
-                supplyCategory.get(Number(item.supplyId)) || classifyAssistance(item.supplyName),
-                item.unitOfMeasure, item.quantity])));
+        const [d, allDistributions, utilizationRows] = await Promise.all([
+            api.get("/reports/dashboard"),
+            api.get("/distributions"),
+            api.get("/utilization")
+        ]);
+        const completedDistributions = (allDistributions || [])
+            .filter(distribution => distribution.status === "Distributed" && (distribution.items || []).length > 0);
+        const completedDistributionIds = new Set(completedDistributions.map(row => Number(row.distributionId)));
+        const distributedByUnit = (d.distributionByType || [])
+            .map(row => [row.name, row.unit, row.quantity]);
         const usedByUnit = [], stockedByUnit = [], disposedByUnit = [];
-        const seasonDistributionIds = new Set(allDistributions.filter(inSeason).map(row => Number(row.distributionId)));
         let toMonitorFarmers = 0, overdueFarmers = 0, seasonStocked = 0, seasonDisposed = 0, seasonUsed = 0, seasonUnreported = 0, seasonRows = [];
-        try {
-            const utilizationRows = await api.get("/utilization") || [];
-            const today = new Date().toISOString().slice(0, 10);
-            seasonRows = utilizationRows.filter(row => seasonDistributionIds.has(Number(row.distributionId)));
-            toMonitorFarmers = new Set(seasonRows
-                .filter(row => row.utilizationMonitoringId === 0 || Number(row.unreportedQuantity) > 0)
-                .map(row => Number(row.farmerId))).size;
-            overdueFarmers = new Set(seasonRows
-                .filter(row => row.utilizationMonitoringId === 0 && row.targetMonitoringDate &&
-                    String(row.targetMonitoringDate) < today)
-                .map(row => Number(row.farmerId))).size;
-            seasonRows.forEach(row => {
-                stockedByUnit.push([row.categoryName || classifyAssistance(row.itemName), row.unit, row.quantityStillStocked]);
-                disposedByUnit.push([row.categoryName || classifyAssistance(row.itemName), row.unit, row.quantityDisposed]);
-                usedByUnit.push([row.categoryName || classifyAssistance(row.itemName), row.unit, row.quantityUsed]);
-                seasonStocked += Number(row.quantityStillStocked || 0);
-                seasonDisposed += Number(row.quantityDisposed || 0);
-                seasonUsed += Number(row.quantityUsed || 0);
-            });
-            seasonUnreported = seasonRows.reduce((sum, row) => sum + Number(row.unreportedQuantity || 0), 0);
-        } catch {}
-        const seasonTypeMap = new Map();
-        const seasonBarangayMap = new Map();
-        allDistributions.filter(inSeason).forEach(distribution => {
-            (distribution.items || []).forEach(item => {
-                const category = supplyCategory.get(Number(item.supplyId)) || classifyAssistance(item.supplyName);
-                const key = `${category} (${item.unitOfMeasure || "unit"})`;
-                seasonTypeMap.set(key, (seasonTypeMap.get(key) || 0) + Number(item.quantity || 0));
-            });
-            seasonBarangayMap.set(distribution.barangay || "—", (seasonBarangayMap.get(distribution.barangay || "—") || 0) + 1);
+        const today = new Date().toISOString().slice(0, 10);
+        seasonRows = (utilizationRows || []).filter(row =>
+            completedDistributionIds.has(Number(row.distributionId)));
+        toMonitorFarmers = new Set(seasonRows
+            .filter(row => row.utilizationMonitoringId === 0 || Number(row.unreportedQuantity) > 0)
+            .map(row => Number(row.farmerId))).size;
+        overdueFarmers = new Set(seasonRows
+            .filter(row => row.utilizationMonitoringId === 0 && row.targetMonitoringDate &&
+                String(row.targetMonitoringDate) < today)
+            .map(row => Number(row.farmerId))).size;
+        seasonRows.forEach(row => {
+            stockedByUnit.push([row.categoryName || classifyAssistance(row.itemName), row.unit, row.quantityStillStocked]);
+            disposedByUnit.push([row.categoryName || classifyAssistance(row.itemName), row.unit, row.quantityDisposed]);
+            usedByUnit.push([row.categoryName || classifyAssistance(row.itemName), row.unit, row.quantityUsed]);
+            seasonStocked += Number(row.quantityStillStocked || 0);
+            seasonDisposed += Number(row.quantityDisposed || 0);
+            seasonUsed += Number(row.quantityUsed || 0);
         });
+        seasonUnreported = seasonRows.reduce((sum, row) => sum + Number(row.unreportedQuantity || 0), 0);
+        const seasonTypeMap = new Map((d.distributionByType || [])
+            .map(row => [`${row.name} (${row.unit || "unit"})`, Number(row.quantity || 0)]));
+        const seasonBarangayMap = new Map((d.distributionByBarangay || [])
+            .map(row => [row.name || "—", Number(row.count || 0)]));
         const cardIcons = ["bi-people", "bi-clipboard-check", "bi-box-seam", "bi-check2-circle", "bi-boxes", "bi-trash3"];
         const quantityEntries = [...distributedByUnit, ...usedByUnit, ...stockedByUnit, ...disposedByUnit];
         const quantityCategories = [...new Set(quantityEntries.map(entry => entry[0] || "Other"))].sort(compareCategoriesLast);
@@ -1040,12 +1025,32 @@ async function renderRiseDashboard() {
         </section>`;
         riseCharts.forEach(c => c.destroy()); riseCharts = [];
         const chartPalette = ["#2f7d55", "#e5b33d", "#6f9e7f", "#b9862f", "#4b6b57", "#9db9a2"];
-        const make=(id,type,labels,data)=>{const el=document.getElementById(id);if(!el)return;const colors=labels.map((_,i)=>chartPalette[i%chartPalette.length]);riseCharts.push(new Chart(el,{type,data:{labels,datasets:[{label:"Count / quantity",data,backgroundColor:type==="bar"?colors.map(color=>`${color}cc`):colors,borderColor:colors,borderWidth:1,borderRadius:type==="bar"?5:0}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:type!=="bar",position:"bottom",labels:{color:"#d7e2d8",boxWidth:10,padding:10,font:{size:11}}}}}}));};
-        const seasonReceivedIds = new Set(allDistributions
-            .filter(row => inSeason(row) && (row.items || []).length > 0)
-            .map(row => Number(row.farmerId)));
+        const make=(id,type,labels,data)=>{
+            const el=document.getElementById(id);
+            if(!el)return;
+            const colors=labels.map((_,i)=>chartPalette[i%chartPalette.length]);
+            const isBarangayChart=id==="riseBarangayChart";
+            if(isBarangayChart){
+                const chartWrap=el.closest(".chart-wrap");
+                if(chartWrap)chartWrap.style.height=`${Math.max(285,labels.length*28+40)}px`;
+            }
+            riseCharts.push(new Chart(el,{
+                type,
+                data:{labels,datasets:[{label:"Count / quantity",data,backgroundColor:type==="bar"?colors.map(color=>`${color}cc`):colors,borderColor:colors,borderWidth:1,borderRadius:type==="bar"?5:0}]},
+                options:{
+                    responsive:true,
+                    maintainAspectRatio:false,
+                    indexAxis:isBarangayChart?"y":"x",
+                    plugins:{
+                        legend:{display:type!=="bar",position:"bottom",labels:{color:"#d7e2d8",boxWidth:10,padding:10,font:{size:11}}},
+                        tooltip:{callbacks:{title:items=>items.length?String(labels[items[0].dataIndex]??""):""}}
+                    },
+                    scales:isBarangayChart?{y:{ticks:{autoSkip:false,padding:8}}}:{}
+                }
+            }));
+        };
         make("riseFarmersChart","doughnut",["Received","Not yet received"],
-            [seasonReceivedIds.size, Math.max(0, Number(d.totalFarmers || 0) - seasonReceivedIds.size)]);
+            [Number(d.receivedFarmers || 0), Number(d.notReceivedFarmers || 0)]);
         const typeEntries = [...seasonTypeMap.entries()].sort((a, b) => compareCategoriesLast(a[0], b[0]));
         make("riseTypeChart","bar",typeEntries.map(entry => entry[0]),typeEntries.map(entry => entry[1]));
         make("riseBarangayChart","bar",[...seasonBarangayMap.keys()],[...seasonBarangayMap.values()]);
@@ -1066,7 +1071,7 @@ async function renderRiseDashboard() {
 let utilRows = [];
 let utilFarmers = [];
 let utilDistributionDates = new Map();
-let utilDistributionCreated = new Map();
+let utilActiveSeasonItemIds = new Set();
 let utilTargetMonths = 3;
 let utilArchivedItemIds = new Set();
 let utilActiveTab = "to-monitor";
@@ -1101,7 +1106,7 @@ function monitoringTargetInfo(item, today = new Date()) {
 
 function utilizationItemStatus(item) {
     const info = monitoringTargetInfo(item);
-    if (info && !info.monitored && info.days < 0) return { label: "Overdue", cssClass: "util-status-overdue" };
+    if (info && !info.monitored && info.days < 0) return { label: "Late", cssClass: "util-status-overdue" };
     if (info && !info.monitored && info.days <= 30) return { label: "Due soon", cssClass: "util-status-due-soon" };
     if (!info && item.utilizationMonitoringId === 0) return { label: "Not monitored", cssClass: "util-status-none" };
     if (info && info.late) return { label: "Late", cssClass: "util-status-late" };
@@ -1114,22 +1119,25 @@ function utilizationFarmerStatus(items) {
     const overdue = items.some(item => { const info = monitoringTargetInfo(item); return info && !info.monitored && info.days < 0; });
     const late = items.some(item => { const info = monitoringTargetInfo(item); return info && info.late; });
     if (monitored.length === 0) return overdue
-        ? { label: "Overdue", cssClass: "util-status-overdue" }
+        ? { label: "Late", cssClass: "util-status-overdue" }
         : { label: "Not Monitored", cssClass: "util-status-none" };
     if (monitored.length === items.length && items.every(item => item.unreportedQuantity === 0)) return late
         ? { label: "Completed Late", cssClass: "util-status-late" }
         : { label: "Complete", cssClass: "util-status-complete" };
     return overdue
-        ? { label: "Overdue", cssClass: "util-status-overdue" }
+        ? { label: "Late", cssClass: "util-status-overdue" }
         : { label: "Partially Monitored", cssClass: "util-status-partial" };
 }
 
 function openUtilizationFarmerModal(farmerId) {
     const farmer = utilFarmers.find(f => Number(f.farmerId) === farmerId) || {};
-    const items = utilRows.filter(row => Number(row.farmerId) === farmerId);
-    const farmerName = farmer.fullName || items[0]?.farmerName || "Farmer";
     const pendingOnly = utilActiveTab === "to-monitor";
     const needsMonitoring = row => row.utilizationMonitoringId === 0 || Number(row.unreportedQuantity) > 0;
+    const belongsInTab = row => pendingOnly
+        ? needsMonitoring(row)
+        : utilActiveSeasonItemIds.has(Number(row.distributionItemId)) && row.utilizationMonitoringId !== 0;
+    const items = utilRows.filter(row => Number(row.farmerId) === farmerId && belongsInTab(row));
+    const farmerName = farmer.fullName || items[0]?.farmerName || "Farmer";
     const farmerMeta = [farmer.barangay, farmer.municipality, farmer.contactNumber].filter(Boolean).map(value => escapeHtml(value)).join(" · ");
     const itemCategories = [...new Set(items.map(item => item.categoryName).filter(Boolean))].sort(compareCategoriesLast);
     const itemYears = [...new Set(items.map(item => item.monitoringDate).filter(date => date && date !== "0001-01-01").map(date => String(date).slice(0, 4)))].sort().reverse();
@@ -1156,7 +1164,7 @@ function openUtilizationFarmerModal(farmerId) {
     const itemHost = host.querySelector("#utilFarmerItems");
 
     const renderFarmerItems = () => {
-        const currentItems = utilRows.filter(row => Number(row.farmerId) === farmerId && (!pendingOnly || needsMonitoring(row)) &&
+        const currentItems = utilRows.filter(row => Number(row.farmerId) === farmerId && belongsInTab(row) &&
             (!itemFilters.category || row.categoryName === itemFilters.category) &&
             (!itemFilters.month || (row.monitoringDate && row.monitoringDate !== "0001-01-01" && String(row.monitoringDate).slice(5, 7) === itemFilters.month)) &&
             (!itemFilters.year || (row.monitoringDate && row.monitoringDate !== "0001-01-01" && String(row.monitoringDate).slice(0, 4) === itemFilters.year)) &&
@@ -1166,6 +1174,14 @@ function openUtilizationFarmerModal(farmerId) {
             const dateB = String(utilDistributionDates.get(Number(b.distributionId)) || "");
             return rank(a) - rank(b) || dateB.localeCompare(dateA) || String(a.itemName).localeCompare(String(b.itemName));
         });
+        const monitoredInActiveSeason = utilRows.some(row => Number(row.farmerId) === farmerId &&
+            utilActiveSeasonItemIds.has(Number(row.distributionItemId)) &&
+            row.utilizationMonitoringId !== 0 && Number(row.unreportedQuantity) === 0);
+        const emptyMessage = pendingOnly
+            ? monitoredInActiveSeason
+                ? "All supplies for this farmer have been monitored. This farmer is now listed in the Monitored tab."
+                : "All outstanding supplies for this farmer have been monitored. Previous-season monitoring stays with its own season."
+            : "No monitoring records for this farmer.";
         itemHost.innerHTML = currentItems.length ? `<div class="table-responsive"><table class="table align-middle util-child-table">
             <thead><tr><th class="tl">Distributed supply</th><th class="tc">Received</th>${pendingOnly ? `<th class="tc">Received date</th>` : `<th class="tc">Used</th><th class="tc">Stocked</th><th class="tc">Disposed</th><th class="tc">Monitored</th>`}<th class="tc">Status</th><th class="tc">Actions</th></tr></thead>
             <tbody>${currentItems.map(item => {
@@ -1185,7 +1201,7 @@ ${pendingOnly ? "" : `<td class="tc">${item.quantityUsed ?? "—"}</td>
                     <td class="tc"><span class="util-status-badge ${itemStatus.cssClass}"><span class="status-dot"></span>${escapeHtml(itemStatus.label)}</span></td>
                     <td class="tc action-buttons"><button class="btn btn-sm btn-outline-success" type="button" data-util-edit="${item.distributionItemId}">${item.utilizationMonitoringId === 0 ? "Monitor" : "Update"}</button>${pendingOnly ? `<button class="btn btn-sm btn-outline-danger" type="button" data-util-delete="${item.distributionItemId}" title="Delete this distribution item"><i class="bi bi-trash3"></i></button>` : ""}</td>
                 </tr>`;
-            }).join("")}</tbody></table></div>` : `<div class="empty-state">${pendingOnly ? "All supplies for this farmer have been monitored. This farmer is now listed in the Monitored tab." : "No monitoring records for this farmer."}${pendingOnly ? `<div class="mt-3"><button class="btn btn-sm btn-outline-success" type="button" id="utilGoMonitoredBtn">View in Monitored</button></div>` : ""}</div>`;
+            }).join("")}</tbody></table></div>` : `<div class="empty-state">${emptyMessage}${pendingOnly && monitoredInActiveSeason ? `<div class="mt-3"><button class="btn btn-sm btn-outline-success" type="button" id="utilGoMonitoredBtn">View in Monitored</button></div>` : ""}</div>`;
         document.getElementById("utilGoMonitoredBtn")?.addEventListener("click", () => {
             utilActiveTab = "monitored";
             bootstrap.Modal.getInstance(host.querySelector(".modal"))?.hide();
@@ -1257,37 +1273,25 @@ async function renderUtilizationModule(errorMessage = "") {
     filters.date = monitoredDate;
 
     try {
-        [utilRows, utilFarmers] = await Promise.all([api.get("/utilization"), api.get("/farmers")]);
-        utilRows = utilRows || [];
-        utilFarmers = utilFarmers || [];
+        const [allUtilizationRows, farmers, distributions, archivedRows] = await Promise.all([
+            api.get("/utilization"), api.get("/farmers"), api.get("/distributions"),
+            api.get("/monitoring-season/history")
+        ]);
+        const archivedItemIds = new Set((archivedRows || []).map(row => Number(row.distributionItemId)));
+        utilActiveSeasonItemIds = new Set((distributions || [])
+            .filter(row => row.status === "Distributed" && (row.items || []).length > 0)
+            .flatMap(row => (row.items || []).map(item => Number(item.distributionItemId))));
+        utilRows = (allUtilizationRows || []).filter(row =>
+            row.utilizationMonitoringId !== 0 || !archivedItemIds.has(Number(row.distributionItemId)));
+        utilFarmers = farmers || [];
+        utilDistributionDates = new Map((distributions || []).map(d => [Number(d.distributionId), d.distributionDate]));
     } catch (error) {
         errorMessage = error.message;
-    }
-    try {
-        const distributions = await api.get("/distributions") || [];
-        utilDistributionDates = new Map(distributions.map(d => [Number(d.distributionId), d.distributionDate]));
-        utilDistributionCreated = new Map(distributions.map(d => [Number(d.distributionId), d.createdAtUtc]));
-    } catch {
+        utilRows = [];
+        utilFarmers = [];
         utilDistributionDates = new Map();
-        utilDistributionCreated = new Map();
+        utilActiveSeasonItemIds = new Set();
     }
-
-    try {
-        const seasonInfo = await api.get("/monitoring-season");
-        if (seasonInfo?.startedAtUtc) {
-            const startedAt = new Date(seasonInfo.startedAtUtc).getTime();
-            utilRows = utilRows.filter(row => {
-                const created = utilDistributionCreated.get(Number(row.distributionId));
-                return !created || parseApiDate(created) >= startedAt;
-            });
-        } else if (seasonInfo?.startYear && seasonInfo?.startMonth) {
-            const seasonStart = new Date(seasonInfo.startYear, Number(seasonInfo.startMonth) - 1, 1);
-            utilRows = utilRows.filter(row => {
-                const date = utilDistributionDates.get(Number(row.distributionId));
-                return !date || new Date(`${date}T00:00:00`) >= seasonStart;
-            });
-        }
-    } catch {}
 
     try {
         const settings = await api.get("/utilization/settings");
@@ -1297,49 +1301,56 @@ async function renderUtilizationModule(errorMessage = "") {
     }
 
     const farmersById = new Map(utilFarmers.map(f => [Number(f.farmerId), f]));
-    const byFarmer = new Map();
-    utilRows.forEach(row => {
-        const key = Number(row.farmerId || 0);
-        if (!byFarmer.has(key)) byFarmer.set(key, []);
-        byFarmer.get(key).push(row);
-    });
+    const needsMonitoring = item => item.utilizationMonitoringId === 0 || Number(item.unreportedQuantity) > 0;
+    const buildGroups = rows => {
+        const byFarmer = new Map();
+        rows.forEach(row => {
+            const key = Number(row.farmerId || 0);
+            if (!byFarmer.has(key)) byFarmer.set(key, []);
+            byFarmer.get(key).push(row);
+        });
 
-    const allGroups = [...byFarmer.entries()].map(([farmerId, items]) => {
-        const farmer = farmersById.get(farmerId) || {};
-        const monitoredCount = items.filter(item => item.utilizationMonitoringId !== 0).length;
-        const needsAttention = items.filter(item => item.utilizationMonitoringId === 0 || item.unreportedQuantity > 0).length;
-        const priority = monitoredCount === 0 ? 0 : needsAttention > 0 ? 1 : 2;
-        const latestDistributionDate = items.reduce((latest, item) => {
-            const date = utilDistributionDates.get(Number(item.distributionId));
-            return date && String(date) > latest ? String(date) : latest;
-        }, "");
-        const lastMonitoredDate = items.reduce((latest, item) => {
-            const date = item.monitoringDate && item.monitoringDate !== "0001-01-01" ? String(item.monitoringDate) : "";
-            return date > latest ? date : latest;
-        }, "");
-        const overdue = items.some(item => { const info = monitoringTargetInfo(item); return info && !info.monitored && info.days < 0; });
-        return {
-            farmerId,
-            farmer,
-            farmerName: farmer.fullName || items[0]?.farmerName || "—",
-            items,
-            monitoredCount,
-            itemsToMonitor: needsAttention,
-            summary: utilizationFarmerStatus(items),
-            priority,
-            latestDistributionDate,
-            lastMonitoredDate,
-            overdue
-        };
-    });
+        return [...byFarmer.entries()].map(([farmerId, items]) => {
+            const farmer = farmersById.get(farmerId) || {};
+            const monitoredCount = items.filter(item => item.utilizationMonitoringId !== 0).length;
+            const itemsToMonitor = items.filter(needsMonitoring).length;
+            const priority = monitoredCount === 0 ? 0 : itemsToMonitor > 0 ? 1 : 2;
+            const latestDistributionDate = items.reduce((latest, item) => {
+                const date = utilDistributionDates.get(Number(item.distributionId));
+                return date && String(date) > latest ? String(date) : latest;
+            }, "");
+            const lastMonitoredDate = items.reduce((latest, item) => {
+                const date = item.monitoringDate && item.monitoringDate !== "0001-01-01" ? String(item.monitoringDate) : "";
+                return date > latest ? date : latest;
+            }, "");
+            const overdue = items.some(item => { const info = monitoringTargetInfo(item); return info && !info.monitored && info.days < 0; });
+            return {
+                farmerId,
+                farmer,
+                farmerName: farmer.fullName || items[0]?.farmerName || "—",
+                items,
+                monitoredCount,
+                itemsToMonitor,
+                summary: utilizationFarmerStatus(items),
+                priority,
+                latestDistributionDate,
+                lastMonitoredDate,
+                overdue
+            };
+        });
+    };
 
-    // Tab membership comes from actual distribution/monitoring records, never from labels.
-    const toMonitorCount = allGroups.filter(group => group.itemsToMonitor > 0).length;
-    const monitoredCount = allGroups.filter(group => group.itemsToMonitor === 0).length;
-    const overdueCount = allGroups.filter(group => group.overdue).length;
+    const toMonitorGroups = buildGroups(utilRows.filter(needsMonitoring));
+    const activeSeasonRows = utilRows.filter(row =>
+        utilActiveSeasonItemIds.has(Number(row.distributionItemId)));
+    const monitoredGroups = buildGroups(activeSeasonRows)
+        .filter(group => group.monitoredCount > 0 && group.itemsToMonitor === 0);
+    const toMonitorCount = toMonitorGroups.length;
+    const monitoredCount = monitoredGroups.length;
+    const overdueCount = toMonitorGroups.filter(group => group.overdue).length;
+    const allGroups = utilActiveTab === "monitored" ? monitoredGroups : toMonitorGroups;
     const term = search.trim().toLowerCase();
     const groups = allGroups
-        .filter(group => utilActiveTab === "monitored" ? group.itemsToMonitor === 0 : group.itemsToMonitor > 0)
         .filter(group => {
             if (term) {
                 const haystack = [group.farmerName, group.farmer.firstName, group.farmer.lastName,
@@ -1366,7 +1377,7 @@ async function renderUtilizationModule(errorMessage = "") {
         <div class="util-tabs" role="tablist">
             <button class="util-tab${utilActiveTab === "to-monitor" ? " active" : ""}" type="button" data-util-tab="to-monitor" role="tab" aria-selected="${utilActiveTab === "to-monitor"}">To Monitor <span class="util-tab-counter">${toMonitorCount}</span></button>
             <button class="util-tab util-tab-monitored${utilActiveTab === "monitored" ? " active" : ""}" type="button" data-util-tab="monitored" role="tab" aria-selected="${utilActiveTab === "monitored"}"><i class="bi bi-check-circle me-1"></i>Monitored <span class="util-tab-counter">${monitoredCount}</span></button>
-            <span class="util-overdue-count" title="Farmers with supplies past the monitoring target date"><i class="bi bi-exclamation-triangle me-1"></i>Overdue: ${overdueCount}</span>
+            <span class="util-overdue-count" title="Farmers with supplies past the monitoring target date"><i class="bi bi-exclamation-triangle me-1"></i>Late: ${overdueCount}</span>
         </div>
         <section class="content-panel">${utilActiveTab === "to-monitor" ? `<form class="filter-bar" id="utilFilter">
             <input id="utilSearch" class="form-control" type="search" value="${escapeHtml(search)}" placeholder="Search farmer name, barangay or supply">
@@ -1710,28 +1721,48 @@ function seasonDateRange(seasonKey) {
     const y = Number(year);
     if (!y) return null;
     if (kind === "Wet") return [new Date(y, 5, 1), new Date(y, 10, 30)];
-    if (kind === "Dry") return [new Date(y - 1, 11, 1), new Date(y, 4, 31)];
+    if (kind === "Dry") return [new Date(y, 11, 1), new Date(y + 1, 4, 31)];
     return null;
 }
 
 async function renderRiseReports() {
     const from=document.getElementById("riseReportFrom")?.value||"",to=document.getElementById("riseReportTo")?.value||"",barangay=document.getElementById("riseReportBarangay")?.value.trim()||"",type=document.getElementById("riseReportType")?.value.trim()||"",search=document.getElementById("riseReportSearch")?.value.trim().toLowerCase()||"",season=document.getElementById("riseReportSeason")?.value||"";
     let rows=[],stats=null,error="";
-    let activeSeason = "", pastSeasons = [], allSeasons = [], archivedRows = [], utilizationRows = [], seasonStartedAt = null, distCreated = new Map();
+    let activeSeason = "", pastSeasons = [], allSeasons = [], archivedRows = [], utilizationRows = [], seasonDistributions = [], activeDistributions = [];
     try {
-        const info = await api.get("/monitoring-season");
+        const [info, history] = await Promise.all([
+            api.get("/monitoring-season"),
+            api.get("/monitoring-season/history")
+        ]);
         activeSeason = info?.activeSeason || "";
         allSeasons = (info?.seasons || []).filter(Boolean);
-        if (info?.startedAtUtc) seasonStartedAt = new Date(info.startedAtUtc).getTime();
-        archivedRows = await api.get("/monitoring-season/history") || [];
+        archivedRows = history || [];
         pastSeasons = [...new Set([...archivedRows.map(row => row.seasonKey), ...allSeasons].filter(value => value && value !== activeSeason))].sort();
-        if (!allSeasons.length) allSeasons = [activeSeason, ...pastSeasons];
-    } catch {}
+        if (!allSeasons.length) allSeasons = [...pastSeasons];
+    } catch (e) {
+        error = e.message;
+    }
     const effectiveSeason = season || activeSeason;
-    try {
+    if (!error) try {
         const p=new URLSearchParams();if(from)p.set("from",from);if(to)p.set("to",to);if(barangay)p.set("barangay",barangay);if(type)p.set("assistanceType",type);if(effectiveSeason)p.set("season",effectiveSeason);
-        [rows,stats]=await Promise.all([api.get(`/reports/summary${p.size?`?${p}`:""}`),api.get("/reports/dashboard")]);
-    }catch(e){error=e.message;}
+        const encodedSeason = encodeURIComponent(effectiveSeason);
+        const [summaryRows, dashboard, distributions, utilization] = await Promise.all([
+            api.get(`/reports/summary${p.size?`?${p}`:""}`),
+            api.get(`/reports/dashboard${effectiveSeason ? `?season=${encodedSeason}` : ""}`),
+            api.get(`/distributions${effectiveSeason ? `?season=${encodedSeason}` : ""}`),
+            api.get("/utilization")
+        ]);
+        rows = summaryRows || [];
+        stats = dashboard;
+        seasonDistributions = distributions || [];
+        utilizationRows = utilization || [];
+        activeDistributions = effectiveSeason === activeSeason
+            ? seasonDistributions
+            : await api.get(`/distributions${activeSeason ? `?season=${encodeURIComponent(activeSeason)}` : ""}`);
+        activeDistributions = activeDistributions || [];
+    } catch(e) {
+        error=e.message;
+    }
     if (season && archivedRows.length) {
         const archiveByItem = new Map(archivedRows
             .filter(row => row.seasonKey === season)
@@ -1748,27 +1779,32 @@ async function renderRiseReports() {
         });
     }
     const allRows = [...rows];
-    const seasonFarmers = new Set(rows.map(row => row.farmer).filter(Boolean)).size;
-    try {
-        const distributions = await api.get("/distributions") || [];
-        distCreated = new Map(distributions.map(row => [Number(row.distributionId), row.createdAtUtc]));
-    } catch {}
-    let reportToMonitor = 0;
-    try {
-        const [uRows, distributions] = await Promise.all([api.get("/utilization"), api.get("/distributions")]);
-        utilizationRows = uRows || [];
-        const dates = new Map((distributions || []).map(row => [Number(row.distributionId), row.distributionDate]));
-        reportToMonitor = new Set((utilizationRows || [])
-            .filter(row => {
-                const created = distCreated.get(Number(row.distributionId));
-                const inSeason = season
-                    ? (created && (!seasonStartedAt || parseApiDate(created) < seasonStartedAt))
-                    : (!seasonStartedAt || (created && parseApiDate(created) >= seasonStartedAt));
-                return inSeason && (row.utilizationMonitoringId === 0 || Number(row.unreportedQuantity) > 0);
-            })
-            .map(row => Number(row.farmerId))).size;
-    } catch {}
-    const filtered=rows.filter(r=>!search||[r.farmer,r.item,r.barangay,r.distributionId].some(x=>String(x??"").toLowerCase().includes(search)));
+    const completedSeasonDistributions = seasonDistributions
+        .filter(row => row.status === "Distributed" && (row.items || []).length > 0);
+    const seasonFarmers = new Set(completedSeasonDistributions.map(row => Number(row.farmerId))).size;
+    const currentSeasonSelected = effectiveSeason === activeSeason;
+    const utilizationByItem = new Map(utilizationRows.map(row => [Number(row.distributionItemId), row]));
+    const archivedByItem = new Map(archivedRows
+        .filter(row => row.seasonKey === effectiveSeason)
+        .map(row => [Number(row.distributionItemId), row]));
+    const monitorFarmers = new Set();
+    completedSeasonDistributions.forEach(distribution => {
+        (distribution.items || []).forEach(item => {
+            const monitoring = currentSeasonSelected
+                ? utilizationByItem.get(Number(item.distributionItemId))
+                : archivedByItem.get(Number(item.distributionItemId));
+            const reported = monitoring
+                ? Number(monitoring.quantityUsed || 0) +
+                    Number(monitoring.quantityStillStocked || 0) +
+                    Number(monitoring.quantityDisposed || 0)
+                : 0;
+            if (!monitoring || Number(item.quantity) - reported > 0) {
+                monitorFarmers.add(Number(distribution.farmerId));
+            }
+        });
+    });
+    const reportToMonitor = monitorFarmers.size;
+    const filtered=rows.filter(r=>!search||[r.farmer,r.item,r.categoryName,r.barangay,r.distributionId].some(x=>String(x??"").toLowerCase().includes(search)));
     const aggregate=(key)=>{const map=new Map();filtered.forEach(r=>{const k=r[key]||"Unspecified";const v=map.get(k)||{name:k,records:0,quantity:0};v.records++;v.quantity+=Number(r.quantity||0);map.set(k,v);});return [...map.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),undefined,{sensitivity:"base"}));};
     const byType=aggregate("item"), byBarangay=aggregate("barangay");
     const usedMonthly=new Map();
@@ -1776,26 +1812,28 @@ async function renderRiseReports() {
     const usedMonths=[...usedMonthly.keys()].sort();
     const usedByCategory=new Map();
     rows.forEach(row=>{
-        const category=classifyAssistance(row.item);
+        const category=row.categoryName||"Uncategorized";
         const key=`${category} (${row.unit||"unit"})`;
         usedByCategory.set(key,(usedByCategory.get(key)||0)+Number(row.used||0));
     });
     const categoryLabels=[...usedByCategory.keys()].sort(compareCategoriesLast);
-    const seasonOrder = [...new Set([...allSeasons, activeSeason].filter(Boolean))].sort((a, b) => {
+    const seasonOrder = [...new Set(allSeasons.filter(Boolean))].sort((a, b) => {
         const [ya, sa] = String(a).split("-"), [yb, sb] = String(b).split("-");
         return Number(ya) - Number(yb) || String(sa).localeCompare(String(sb));
     });
     const seasonUsed = new Map();
-    seasonUsed.set(activeSeason, utilizationRows.filter(row => {
-        const created = distCreated.get(Number(row.distributionId));
-        return !seasonStartedAt || (created && parseApiDate(created) >= seasonStartedAt);
-    }).reduce((sum, row) => sum + Number(row.quantityUsed || 0), 0));
+    const activeDistributionIds = new Set(activeDistributions
+        .filter(row => row.status === "Distributed" && (row.items || []).length > 0)
+        .map(row => Number(row.distributionId)));
+    seasonUsed.set(activeSeason, utilizationRows.filter(row =>
+        activeDistributionIds.has(Number(row.distributionId)))
+        .reduce((sum, row) => sum + Number(row.quantityUsed || 0), 0));
     pastSeasons.forEach(key => seasonUsed.set(key, archivedRows
         .filter(row => row.seasonKey === key).reduce((sum, row) => sum + Number(row.quantityUsed || 0), 0)));
     const lineLabels = seasonOrder.map(key => formatSeasonLabel(key));
     const lineValues = seasonOrder.map(key => seasonUsed.get(key) || 0);
-    const reportCategories = [...new Set(rows.map(row => classifyAssistance(row.item)))].sort(compareCategoriesLast);
-    const unitTotals = key => formatQuantityByUnit(rows.map(row => [classifyAssistance(row.item), row.unit, row[key]]), reportCategories);
+    const reportCategories = [...new Set(rows.map(row => row.categoryName||"Uncategorized"))].sort(compareCategoriesLast);
+    const unitTotals = key => formatQuantityByUnit(rows.map(row => [row.categoryName||"Uncategorized", row.unit, row[key]]), reportCategories);
     const reportCardIcons = ["bi-people", "bi-clipboard-check", "bi-box-seam", "bi-check2-circle", "bi-boxes", "bi-trash3"];
     const reportCards = [
         { label: "Total Farmers Beneficiaries", value: season ? seasonFarmers : (stats?.totalFarmers ?? seasonFarmers), button: "View Farmers", action: "farmers" },
@@ -1834,7 +1872,7 @@ async function renderRiseReports() {
         rows.forEach(row => {
             const quantity = Number(row[key] || 0);
             if (quantity <= 0) return;
-            const label = `${classifyAssistance(row.item)} (${row.unit || "unit"})`;
+            const label = `${row.categoryName||"Uncategorized"} (${row.unit || "unit"})`;
             map.set(label, (map.get(label) || 0) + quantity);
         });
         const entries = [...map.entries()].sort((a, b) => compareCategoriesLast(a[0], b[0]));
@@ -1946,7 +1984,7 @@ async function renderRiseReports() {
                       barangay: row.barangay || "—",
                       date: row.distributionDate || "—",
                       item: row.item || "—",
-                      category: classifyAssistance(row.item),
+                      category: row.categoryName||"Uncategorized",
                       quantity: Number(row.quantity || 0).toLocaleString(undefined, { maximumFractionDigits: 3 }),
                       unit: row.unit || "—",
                       used: row.used === null || row.used === undefined ? "—" : Number(row.used).toLocaleString(undefined, { maximumFractionDigits: 3 }),
@@ -2153,6 +2191,25 @@ function confirmMarkSeasonDone(activeSeason, newSeason, onConfirm) {
     document.getElementById("seasonDoneYes")?.addEventListener("click", () => { modal.hide(); onConfirm(); });
 }
 
+function getNextSeasonKey(seasonInfo, today = new Date()) {
+    const knownSeasons = new Set((seasonInfo?.seasons || []).map(value => String(value).trim()));
+    const nextSeason = key => {
+        const match = /^(\d{4})-(Wet|Dry)$/i.exec(String(key || ""));
+        if (!match) return "";
+        const year = Number(match[1]);
+        return match[2].toLowerCase() === "wet" ? `${year}-Dry` : `${year + 1}-Wet`;
+    };
+    let candidate = nextSeason(seasonInfo?.activeSeason);
+    if (!candidate) {
+        const month = today.getMonth() + 1;
+        candidate = month >= 6 && month <= 11
+            ? `${today.getFullYear()}-Wet`
+            : `${month === 12 ? today.getFullYear() : today.getFullYear() - 1}-Dry`;
+    }
+    while (knownSeasons.has(candidate)) candidate = nextSeason(candidate);
+    return candidate;
+}
+
 async function openSeasonModal() {
     let seasonInfo = null, farmers = null;
     try { seasonInfo = await api.get("/monitoring-season"); } catch { seasonInfo = null; }
@@ -2169,8 +2226,7 @@ async function openSeasonModal() {
 function showSeasonForm(seasonInfo, firstSeason = false) {
     const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const today = new Date();
-    // Always default to the current month/year, even when replacing an existing season.
-    const currentYear = today.getFullYear();
+    const [defaultYear, defaultType] = getNextSeasonKey(seasonInfo, today).split("-");
     const currentMonth = String(today.getMonth() + 1).padStart(2, "0");
     const monthOptions = monthNames.map((name, index) => `<option value="${String(index + 1).padStart(2, "0")}"${String(index + 1).padStart(2, "0") === currentMonth ? " selected" : ""}>${name}</option>`).join("");
     document.getElementById("seasonModalHost")?.remove();
@@ -2182,8 +2238,8 @@ function showSeasonForm(seasonInfo, firstSeason = false) {
             ? "No season is active yet. Set one up before recording distributions; RISE will not decide the season for you."
             : `Current season: <strong>${escapeHtml(seasonInfo?.activeSeason || "—")}</strong>. Creating a new season archives the current monitoring records and starts fresh. Previous data stays saved and viewable.`}</p>
             <div class="row g-3">
-                <div class="col-md-6"><label class="form-label">Cropping season</label><select class="form-select" name="seasonType" required><option value="Wet">Wet season</option><option value="Dry">Dry season</option></select></div>
-                <div class="col-md-6"><label class="form-label">Year</label><input class="form-control" name="seasonYear" type="number" min="2000" max="2100" value="${currentYear}" required></div>
+                <div class="col-md-6"><label class="form-label">Cropping season</label><select class="form-select" name="seasonType" required><option value="Wet"${defaultType === "Wet" ? " selected" : ""}>Wet season</option><option value="Dry"${defaultType === "Dry" ? " selected" : ""}>Dry season</option></select></div>
+                <div class="col-md-6"><label class="form-label">Year</label><input class="form-control" name="seasonYear" type="number" min="2000" max="2100" value="${escapeHtml(defaultYear)}" required></div>
                 <div class="col-12"><label class="form-label">Start of monitoring (month)</label><select class="form-select" name="startMonth" required>${monthOptions}</select></div>
             </div>
         </div>
@@ -2316,7 +2372,7 @@ function toggleNotificationCard() {
     card.className = "notification-card";
     card.innerHTML = `<div class="notification-card-header"><strong><i class="bi bi-bell me-2"></i>Notifications</strong><button class="btn btn-sm btn-outline-success" type="button" id="markAllNotificationsRead">Mark all read</button></div>
         <div class="notification-card-list">${notificationItems.map(item => `<div class="notification-item${item.isRead ? "" : " unread"}" role="button" tabindex="0" data-notification-open="${item.notificationId}" data-notification-type="${escapeHtml(item.type)}" data-notification-title="${escapeHtml(item.title)}"><span class="notification-item-icon"><i class="bi ${item.type === "ImportantAlert" ? "bi-exclamation-triangle" : "bi-info-circle"}"></i></span><div class="notification-item-body"><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.message)}</p><small>${escapeHtml(new Date(item.createdAtUtc).toLocaleString("en-PH", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</small></div>${item.notificationId > 0 ? `<button class="btn btn-sm btn-light" type="button" data-notification-read="${item.notificationId}" title="Mark as read"><i class="bi bi-check2"></i></button>` : ""}</div>`).join("")}</div>
-        <div class="notification-card-footer"><a href="settings.html#notifications">Notification settings</a></div>`;
+        `;
     document.body.appendChild(card);
     delete document.body.dataset.notificationCardOpening;
     const close = event => {

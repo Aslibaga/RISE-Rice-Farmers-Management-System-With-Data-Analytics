@@ -214,31 +214,15 @@ static void SeedDatabase(IServiceProvider serviceProvider)
         context.SaveChanges();
     }
 
-    // No supplies are seeded. Each account adds its own supplies through Supply Management.
-    // No fixed default password. Bootstrap from RISE_ADMIN_PASSWORD, otherwise generate one once.
+    // No supplies or administrator accounts are seeded. On a fresh database,
+    // the first account is created through the first-run registration page.
+    // Existing legacy administrators using the old default password are rotated.
     var configuredAdminPassword = Environment.GetEnvironmentVariable("RISE_ADMIN_PASSWORD");
     var admin = context.Users
         .FirstOrDefault(u => u.UserRoles.Any(ur => ur.Role.Name == "Administrator"));
-    if (admin is null)
-    {
-        var bootstrapPassword = configuredAdminPassword ?? Guid.NewGuid().ToString("N")[..16];
-        admin = new User
-        {
-            UserName = "admin",
-            Email = "admin@rise.gov.ph",
-            DisplayName = "System Administrator",
-            PasswordHash = passwordService.HashPassword(bootstrapPassword),
-            IsActive = true,
-            CreatedAtUtc = DateTime.UtcNow
-        };
-        context.Users.Add(admin);
-        context.SaveChanges();
-        context.UserRoles.Add(new UserRole { UserId = admin.UserId, RoleId = adminRole.RoleId, AssignedAtUtc = DateTime.UtcNow });
-        context.SaveChanges();
-        if (configuredAdminPassword is null)
-            Console.WriteLine($"BOOTSTRAP ADMIN PASSWORD (save it now): {bootstrapPassword}");
-    }
-    else if (passwordService.VerifyPassword("Admin@123", admin.PasswordHash))
+    if (admin is not null &&
+        admin.DisplayName == "System Administrator" &&
+        passwordService.VerifyPassword("Admin@123", admin.PasswordHash))
     {
         // Upgrade any legacy default-password administrator.
         var replacement = configuredAdminPassword ?? Guid.NewGuid().ToString("N")[..16];

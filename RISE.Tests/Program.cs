@@ -23,6 +23,24 @@ Check("Season: June is Wet", DistributionScheduleHelper.GetCroppingSeason(new Da
 Check("Season: November is Wet", DistributionScheduleHelper.GetCroppingSeason(new DateOnly(2026, 11, 30)) == "Wet");
 Check("Season: December is Dry", DistributionScheduleHelper.GetCroppingSeason(new DateOnly(2026, 12, 1)) == "Dry");
 Check("Season: May is Dry", DistributionScheduleHelper.GetCroppingSeason(new DateOnly(2026, 5, 31)) == "Dry");
+Check("Season key: January belongs to previous year's Dry season", DistributionScheduleHelper.GetSeasonKey(new DateOnly(2027, 1, 1)) == "2026-Dry");
+Check("Season key: December starts that year's Dry season", DistributionScheduleHelper.GetSeasonKey(new DateOnly(2026, 12, 1)) == "2026-Dry");
+var wetSeason = DistributionScheduleHelper.GetSeasonDateRange("2026-Wet");
+Check("Season range: Wet starts June 1", wetSeason?.Start == new DateOnly(2026, 6, 1));
+Check("Season range: Wet ends before December 1", wetSeason?.EndExclusive == new DateOnly(2026, 12, 1));
+var drySeason = DistributionScheduleHelper.GetSeasonDateRange("2026-Dry");
+Check("Season range: Dry starts December 1", drySeason?.Start == new DateOnly(2026, 12, 1));
+Check("Season range: Dry crosses into the next year", drySeason?.EndExclusive == new DateOnly(2027, 6, 1));
+Check("Season range: rejects unknown keys", DistributionScheduleHelper.GetSeasonDateRange("2026-Spring") is null);
+Check("Season setting: resolves legacy active season for matching owner history",
+    SeasonSettingsHelper.ResolveLegacyActiveSeason("2027-Wet",
+        new[] { "2026-Dry", "2027-Wet" }, new[] { "2026-Dry" }) == "2027-Wet");
+Check("Season setting: rejects legacy season without owner-history overlap",
+    SeasonSettingsHelper.ResolveLegacyActiveSeason("2027-Wet",
+        new[] { "2026-Dry", "2027-Wet" }, new[] { "2026-Wet" }) is null);
+Check("Season setting: rejects invalid legacy active season",
+    SeasonSettingsHelper.ResolveLegacyActiveSeason("2027-Spring",
+        new[] { "2026-Dry" }, new[] { "2026-Dry" }) is null);
 
 // --- Assistance classification --------------------------------------------
 Check("Classify seeds", DistributionScheduleHelper.ClassifyAssistanceType("Seeds", "Certified Rice Seeds") == "Seeds");

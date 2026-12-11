@@ -31,14 +31,8 @@ public sealed class DistributionsController : ControllerBase
         _notifications = notifications;
     }
 
-    private async Task<DateTime?> SeasonStartedAtAsync(CancellationToken ct)
-    {
-        var value = await _context.AppSettings.AsNoTracking()
-            .Where(setting => setting.Key == "SeasonStartedAtUtc")
-            .Select(setting => setting.Value)
-            .FirstOrDefaultAsync(ct);
-        return DateTime.TryParse(value, out var parsed) ? parsed : null;
-    }
+    private async Task<string?> ActiveSeasonAsync(CancellationToken ct)
+        => await SeasonSettingsHelper.GetActiveSeasonAsync(_context, OwnerId, ct);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DistributionDto>>> GetDistributions(
@@ -47,11 +41,19 @@ public sealed class DistributionsController : ControllerBase
         [FromQuery] DateOnly? from,
         [FromQuery] DateOnly? to,
         [FromQuery] int? farmerId, [FromQuery] string? barangay, [FromQuery] string? assistanceType,
+        [FromQuery] string? season,
         CancellationToken cancellationToken)
     {
         var query = _context.Distributions.AsNoTracking().Where(d => d.Farmer.OwnerUserId == OwnerId).AsQueryable();
-        var seasonStart = await SeasonStartedAtAsync(cancellationToken);
-        if (seasonStart.HasValue) query = query.Where(d => d.CreatedAtUtc >= seasonStart.Value);
+        var selectedSeason = string.IsNullOrWhiteSpace(season)
+            ? await ActiveSeasonAsync(cancellationToken)
+            : season.Trim();
+        if (!string.IsNullOrWhiteSpace(selectedSeason))
+        {
+            if (!DistributionScheduleHelper.GetSeasonDateRange(selectedSeason).HasValue)
+                return BadRequest("Season must use the YYYY-Wet or YYYY-Dry format.");
+            query = query.Where(d => d.SeasonKey == selectedSeason);
+        }
         if (farmerId.HasValue) query = query.Where(d => d.FarmerId == farmerId.Value);
         if (!string.IsNullOrWhiteSpace(barangay))
             query = query.Where(d => d.Farmer.Barangay != null && d.Farmer.Barangay.Contains(barangay));
@@ -174,8 +176,13 @@ public sealed class DistributionsController : ControllerBase
             .AsNoTracking()
             .Where(d => d.Farmer.IsActive && d.Farmer.OwnerUserId == OwnerId)
             .AsQueryable();
-        var seasonStart = await SeasonStartedAtAsync(cancellationToken);
-        if (seasonStart.HasValue) query = query.Where(d => d.CreatedAtUtc >= seasonStart.Value);
+        var activeSeason = await ActiveSeasonAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(activeSeason))
+        {
+            if (!DistributionScheduleHelper.GetSeasonDateRange(activeSeason).HasValue)
+                return BadRequest("The active season must use the YYYY-Wet or YYYY-Dry format.");
+            query = query.Where(d => d.SeasonKey == activeSeason);
+        }
         if (!string.IsNullOrWhiteSpace(search))
         {
             query = query.Where(d =>
@@ -201,6 +208,9 @@ public sealed class DistributionsController : ControllerBase
                 var list = distributionsByFarmer.TryGetValue(f.FarmerId, out var farmerDists)
                     ? farmerDists
                     : new List<Distribution>();
+                var completed = list
+                    .Where(d => d.Status == "Distributed" && d.Items.Count > 0)
+                    .ToList();
                 return new FarmerDistributionSummaryDto(
                     f.FarmerId,
                     f.FullName,
@@ -211,10 +221,10 @@ public sealed class DistributionsController : ControllerBase
                     f.Municipality,
                     f.Province,
                     GetFarmerDistributionStatus(list),
-                    list.Count,
-                    list.Sum(d => d.Items.Sum(i => i.Quantity)),
-                    list.Count > 0 ? list.Max(d => d.DistributionDate) : null,
-                    list.SelectMany(d => d.Items).Select(i => i.SupplyId).Distinct().Count());
+                    completed.Count,
+                    completed.Sum(d => d.Items.Sum(i => i.Quantity)),
+                    completed.Count > 0 ? completed.Max(d => d.DistributionDate) : null,
+                    completed.SelectMany(d => d.Items).Select(i => i.SupplyId).Distinct().Count());
             })
             .ToList();
 
@@ -259,6 +269,7 @@ public sealed class DistributionsController : ControllerBase
     [HttpGet("by-farmer/{farmerId:int}")]
     public async Task<ActionResult<FarmerDistributionSummaryWithItemsDto>> GetFarmerDistributionHistory(
         int farmerId,
+        [FromQuery] string? season,
         CancellationToken cancellationToken)
     {
         var farmer = await _context.Farmers
@@ -266,19 +277,29 @@ public sealed class DistributionsController : ControllerBase
             .FirstOrDefaultAsync(f => f.FarmerId == farmerId && f.OwnerUserId == OwnerId && f.IsActive, cancellationToken);
         if (farmer is null) return NotFound();
 
-        var historySeasonStart = await SeasonStartedAtAsync(cancellationToken);
-        var distributions = await _context.Distributions
+        var distributionQuery = _context.Distributions
             .Include(d => d.Items).ThenInclude(i => i.Supply).ThenInclude(s => s.Category)
             .AsNoTracking()
             .Where(d => d.FarmerId == farmerId && d.Farmer.OwnerUserId == OwnerId)
-            .Where(d => !historySeasonStart.HasValue || d.CreatedAtUtc >= historySeasonStart.Value)
+            .AsQueryable();
+        if (!string.IsNullOrWhiteSpace(season))
+        {
+            if (!DistributionScheduleHelper.GetSeasonDateRange(season).HasValue)
+                return BadRequest("Season must use the YYYY-Wet or YYYY-Dry format.");
+            distributionQuery = distributionQuery.Where(d => d.SeasonKey == season.Trim());
+        }
+
+        var distributions = await distributionQuery
             .OrderByDescending(d => d.DistributionDate)
             .ThenByDescending(d => d.DistributionId)
             .ToListAsync(cancellationToken);
 
-        var totalItems = distributions.Sum(d => d.Items.Sum(i => i.Quantity));
-        var lastDistribution = distributions.Count > 0
-            ? distributions.Max(d => d.DistributionDate)
+        var completed = distributions
+            .Where(d => d.Status == "Distributed" && d.Items.Count > 0)
+            .ToList();
+        var totalItems = completed.Sum(d => d.Items.Sum(i => i.Quantity));
+        var lastDistribution = completed.Count > 0
+            ? completed.Max(d => d.DistributionDate)
             : (DateOnly?)null;
 
         // Build per-item history rows: one row per distribution item
@@ -304,6 +325,7 @@ public sealed class DistributionsController : ControllerBase
                     item.SupplyId,
                     distribution.ReferenceNumber,
                     distribution.DistributionDate,
+                    distribution.SeasonKey,
                     distribution.Status,
                     item.Quantity,
                     item.Supply.Name,
@@ -321,10 +343,10 @@ public sealed class DistributionsController : ControllerBase
             farmer.Municipality,
             farmer.Province,
             farmer.ContactNumber,
-            distributions.Count,
+            completed.Count,
             totalItems,
             lastDistribution,
-            distributions.SelectMany(d => d.Items).Select(i => i.SupplyId).Distinct().Count(),
+            completed.SelectMany(d => d.Items).Select(i => i.SupplyId).Distinct().Count(),
             historyItems);
         return Ok(result);
     }
@@ -334,10 +356,7 @@ public sealed class DistributionsController : ControllerBase
         DistributionWriteDto request,
         CancellationToken cancellationToken)
     {
-        var activeSeason = await _context.AppSettings.AsNoTracking()
-            .Where(setting => setting.Key == "ActiveSeason")
-            .Select(setting => setting.Value)
-            .FirstOrDefaultAsync(cancellationToken);
+        var activeSeason = await ActiveSeasonAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(activeSeason))
             return Conflict("Set up a cropping season before recording distributions.");
 
@@ -352,6 +371,7 @@ public sealed class DistributionsController : ControllerBase
             FarmerId = request.FarmerId,
             AssistanceProgramId = request.AssistanceProgramId,
             DistributionDate = request.DistributionDate,
+            SeasonKey = activeSeason,
             Status = "Distributed",
             Notes = Clean(request.Notes),
             ReferenceNumber = $"RISE-{Guid.NewGuid():N}".ToUpperInvariant()[..17],

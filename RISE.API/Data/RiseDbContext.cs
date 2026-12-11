@@ -98,12 +98,14 @@ public class RiseDbContext : DbContext
         modelBuilder.Entity<Distribution>(entity =>
         {
             entity.Property(distribution => distribution.ReferenceNumber).HasMaxLength(80);
+            entity.Property(distribution => distribution.SeasonKey).HasMaxLength(50).IsRequired();
             entity.Property(distribution => distribution.Status).HasMaxLength(20).HasDefaultValue("Draft");
             entity.Property(distribution => distribution.Notes).HasMaxLength(2000);
             entity.Property(distribution => distribution.CreatedAtUtc).HasDefaultValueSql("SYSUTCDATETIME()");
             entity.HasIndex(distribution => distribution.FarmerId);
             entity.HasIndex(distribution => distribution.AssistanceProgramId);
             entity.HasIndex(distribution => distribution.DistributionDate);
+            entity.HasIndex(distribution => distribution.SeasonKey);
             entity.HasIndex(distribution => distribution.ReferenceNumber)
                 .IsUnique().HasFilter("[ReferenceNumber] IS NOT NULL");
             entity.ToTable(table => table.HasCheckConstraint(

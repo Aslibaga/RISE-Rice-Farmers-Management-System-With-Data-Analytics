@@ -2196,11 +2196,10 @@ function showSeasonForm(seasonInfo, firstSeason = false) {
 // first cropping season before recording distributions.
 async function askCreateFirstSeason() {
     if (sessionStorage.getItem("rise_first_season_dismissed") === "1") return;
-    let seasonInfo, farmers;
-    try {
-        seasonInfo = await api.get("/monitoring-season");
-        farmers = await api.get("/farmers");
-    } catch { return; }
+    let seasonInfo = null;
+    let farmers = null;
+    try { seasonInfo = await api.get("/monitoring-season"); } catch {}
+    try { farmers = await api.get("/farmers"); } catch {}
     // A new account with no farmers has no records yet. A system-wide
     // ActiveSeason left over from prior setup does not count as this user's data.
     const hasFarmers = Array.isArray(farmers) && farmers.length > 0;

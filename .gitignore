@@ -9,8 +9,8 @@
 **/obj/
 **/publish/
 
-# Electron dependencies
-RISE.Desktop/node_modules/
+# Node dependencies
+**/node_modules/
 
 # Electron build outputs
 RISE.Desktop/dist/
@@ -18,14 +18,19 @@ RISE.Desktop/dist2/
 RISE.Desktop/out/
 RISE.Desktop/win-unpacked/
 
-# Installer and large dependencies
-# Keep local copies, but do not commit installers
+# Installers and binaries
+*.exe
 *.msi
 
 # Temporary files
 *.log
 *.tmp
 .DS_Store
+
+# Environment files
+.env
+.env.*
+!.env.example
 
 # Database backups may contain personal farmer data
 *.bak

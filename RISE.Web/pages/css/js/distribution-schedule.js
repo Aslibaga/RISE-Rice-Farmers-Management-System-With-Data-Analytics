@@ -1,6 +1,6 @@
 (function () {
     const SECTION_ID = "distributionScheduleSection";
-    const state = { year: "", month: "", season: "", barangay: "", type: "", newestFirst: true };
+    const state = { year: "", month: "", season: "", barangay: "", type: "", search: "", newestFirst: true };
     let rows = [];
 
     function statusMeta(status) {
@@ -21,6 +21,11 @@
         try {
             rows = await api.get(`/reports/distribution-schedule${params.size ? `?${params}` : ""}`) || [];
             if (state.month) rows = rows.filter(row => String(row.distributionDate || "").slice(5, 7) === state.month);
+            if (state.search) {
+                const term = state.search.trim().toLowerCase();
+                rows = rows.filter(row => [row.farmerName, row.itemName, row.assistanceType]
+                    .filter(Boolean).some(value => String(value).toLowerCase().includes(term)));
+            }
             rows = [...rows].sort((a, b) => {
                 const diff = String(a.createdAtUtc || "").localeCompare(String(b.createdAtUtc || ""));
                 return state.newestFirst ? -diff : diff;
@@ -69,6 +74,7 @@
             <div class="view-header"><div><p class="eyebrow">HISTORY</p><h2><i class="bi bi-clock-history me-2"></i>History</h2></div></div>
             <section class="content-panel">
                 <form class="filter-bar" id="scheduleFilter">
+                    <input class="form-control" id="scheduleSearch" type="search" placeholder="Search Farmer, supply or category">
                     <input class="form-control" id="scheduleYear" type="number" min="2000" max="2100" placeholder="Year">
                     <select class="form-select" id="scheduleMonth"><option value="">All months</option>${["January","February","March","April","May","June","July","August","September","October","November","December"].map((name,index)=>`<option value="${String(index+1).padStart(2,"0")}">${name}</option>`).join("")}</select>
                     <select class="form-select" id="scheduleSeason"><option value="">All seasons</option><option value="Wet">Wet</option><option value="Dry">Dry</option></select>
@@ -87,6 +93,7 @@
 
         document.getElementById("scheduleFilter").addEventListener("submit", event => {
             event.preventDefault();
+            state.search = document.getElementById("scheduleSearch").value.trim();
             state.year = document.getElementById("scheduleYear").value.trim();
             state.season = document.getElementById("scheduleSeason").value;
             state.barangay = document.getElementById("scheduleBarangay").value.trim();
@@ -103,11 +110,12 @@
             renderTable();
         });
         document.getElementById("scheduleClear").addEventListener("click", () => {
+            document.getElementById("scheduleSearch").value = "";
             document.getElementById("scheduleYear").value = "";
             document.getElementById("scheduleSeason").value = "";
             document.getElementById("scheduleBarangay").value = "";
             document.getElementById("scheduleType").value = "";
-            state.year = ""; state.season = ""; state.barangay = ""; state.type = "";
+            state.search = ""; state.year = ""; state.season = ""; state.barangay = ""; state.type = "";
             load();
         });
         load();

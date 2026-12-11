@@ -70,15 +70,41 @@ public sealed class ReportsController : ControllerBase
         });
     }
 
+    private async Task<(DateTime? Start, DateTime? End)> SeasonRangeAsync(string? season, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(season)) return (null, null);
+        var starts = await _context.AppSettings.AsNoTracking()
+            .Where(setting => setting.Key.StartsWith("SeasonStartUtc:"))
+            .Select(setting => new { setting.Key, setting.Value })
+            .ToListAsync(ct);
+        var map = starts
+            .Where(item => DateTime.TryParse(item.Value, out _))
+            .ToDictionary(
+                item => item.Key["SeasonStartUtc:".Length..],
+                item => DateTime.Parse(item.Value),
+                StringComparer.OrdinalIgnoreCase);
+        if (!map.TryGetValue(season.Trim(), out var start)) return (null, null);
+        var next = map.Values.Where(value => value > start).OrderBy(value => value).FirstOrDefault();
+        return (start, next == default ? null : next);
+    }
+
     [HttpGet("summary")]
     public async Task<ActionResult<object>> GetAssistanceSummary(
         [FromQuery] DateOnly? from, [FromQuery] DateOnly? to,
         [FromQuery] string? barangay, [FromQuery] string? assistanceType,
+        [FromQuery] string? season,
         CancellationToken ct)
     {
         if (from.HasValue && to.HasValue && from.Value > to.Value)
             return BadRequest("The start date must be on or before the end date.");
         var distributions = _context.Distributions.Where(d => d.Status == "Distributed" && d.Farmer.OwnerUserId == OwnerId);
+        var seasonRange = await SeasonRangeAsync(season, ct);
+        if (seasonRange.Start.HasValue)
+        {
+            distributions = distributions.Where(d => d.CreatedAtUtc >= seasonRange.Start.Value);
+            if (seasonRange.End.HasValue)
+                distributions = distributions.Where(d => d.CreatedAtUtc < seasonRange.End.Value);
+        }
         if (from.HasValue) distributions = distributions.Where(d => d.DistributionDate >= from.Value);
         if (to.HasValue) distributions = distributions.Where(d => d.DistributionDate <= to.Value);
         if (!string.IsNullOrWhiteSpace(barangay))
@@ -92,6 +118,7 @@ public sealed class ReportsController : ControllerBase
             .ThenBy(i => i.Distribution.DistributionDate)
             .Select(i => new {
             i.DistributionItemId, i.DistributionId, i.Distribution.DistributionDate,
+            i.Distribution.CreatedAtUtc,
             Farmer = i.Distribution.Farmer.FullName, Barangay = i.Distribution.Farmer.Barangay,
             Item = i.Supply.Name, Unit = i.Supply.UnitOfMeasure, i.Quantity,
             Used = i.UtilizationMonitoring == null ? (decimal?)null : i.UtilizationMonitoring.QuantityUsed,

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="RISE – First-time setup">
+    <title>RISE | Get Started</title>
+    <link href="vendor/bootstrap/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="vendor/fonts/fonts.css">
+    <link rel="stylesheet" href="pages/css/style.css">
+    <style>
+        body.start-background {
+            min-height: 100vh;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            background:
+                linear-gradient(rgba(10, 35, 22, 0.78), rgba(8, 28, 18, 0.86)),
+                url("pictures/backimg.jpg") center / cover fixed no-repeat,
+                var(--deep-forest);
+            color: var(--white);
+            font-family: var(--font-sans);
+        }
+        .start-card {
+            width: 100%;
+            max-width: 680px;
+            padding: 46px 44px 40px;
+            border: 1px solid var(--glass-border);
+            border-radius: 22px;
+            background: rgba(12, 42, 27, 0.86);
+            box-shadow: var(--glass-shadow);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            text-align: center;
+        }
+        .start-brand { display: inline-flex; align-items: center; gap: 14px; margin-bottom: 28px; text-align: left; }
+        .start-brand-mark {
+            width: 50px; height: 50px; display: grid; place-items: center;
+            border-radius: 14px; color: var(--deep-forest); font-size: 24px;
+            background: linear-gradient(135deg, #f4d06a, #d89e24);
+            box-shadow: 0 8px 22px rgba(229, 179, 61, 0.3);
+        }
+        .start-brand-text { display: flex; flex-direction: column; }
+        .start-brand-text strong { font-family: var(--font-heading); font-size: 24px; font-weight: 900; letter-spacing: 0.08em; }
+        .start-brand-text span { color: rgba(208, 221, 211, 0.78); font-size: 12px; letter-spacing: 0.04em; }
+        .start-eyebrow { margin: 0 0 10px; color: var(--rice-gold-bright); font-size: 11px; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; }
+        .start-title { margin: 0 0 12px; font-family: var(--font-heading); font-size: 32px; font-weight: 800; }
+        .start-desc { margin: 0 auto 28px; max-width: 480px; color: var(--muted-white); font-size: 14px; line-height: 1.6; }
+        .start-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 32px; }
+        .start-feature { padding: 16px 12px; border: 1px solid rgba(178, 219, 173, 0.16); border-radius: 14px; background: rgba(114, 168, 86, 0.08); }
+        .start-feature i { display: block; margin-bottom: 8px; color: var(--rice-gold-bright); font-size: 20px; }
+        .start-feature span { color: rgba(208, 221, 211, 0.85); font-size: 12px; font-weight: 600; }
+        .start-btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+            min-height: 50px; padding: 0 30px; border: 0; border-radius: 12px;
+            color: var(--deep-forest); background: linear-gradient(135deg, #f4d06a, #d89e24);
+            font-family: var(--font-heading); font-size: 15px; font-weight: 800; cursor: pointer;
+            box-shadow: 0 10px 26px rgba(229, 179, 61, 0.28); transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .start-btn:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(229, 179, 61, 0.38); }
+        .start-note { margin: 18px 0 0; color: rgba(208, 221, 211, 0.65); font-size: 12px; }
+        @media (max-width: 600px) {
+            .start-card { padding: 34px 22px; }
+            .start-title { font-size: 26px; }
+            .start-features { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body class="start-background">
+    <main class="start-card">
+        <div class="start-brand">
+            <div class="start-brand-mark"><img src="pictures/logo.png" alt="RISE logo"></div>
+            <div class="start-brand-text">
+                <strong>RISE</strong>
+                <span>Rice Farmer Assistance &amp; Analytics</span>
+            </div>
+        </div>
+        <p class="start-eyebrow">First-time setup</p>
+        <h1 class="start-title">Welcome to RISE</h1>
+        <p class="start-desc">No account exists yet. Create the first administrator account to set up your office, then sign in to start managing farmer records, assistance distributions, and utilization monitoring.</p>
+        <div class="start-features">
+            <div class="start-feature"><i class="bi bi-person-vcard"></i><span>Farmer records</span></div>
+            <div class="start-feature"><i class="bi bi-box-arrow-up-right"></i><span>Assistance distribution</span></div>
+            <div class="start-feature"><i class="bi bi-clipboard-data"></i><span>Utilization monitoring</span></div>
+        </div>
+        <button class="start-btn" type="button" id="getStartedBtn"><i class="bi bi-arrow-right-circle"></i> Get Started</button>
+        <p class="start-note">You will be taken to the account creation page.</p>
+    </main>
+    <script src="pages/css/js/config.js"></script>
+    <script>
+        (function () {
+            document.getElementById("getStartedBtn").addEventListener("click", () => {
+                window.location.href = "signup.html";
+            });
+            // If an administrator already exists, skip the first-run screen.
+            fetch((window.RISE_API_BASE || "http://localhost:5000") + "/api/auth/admin-exists")
+                .then(response => response.json())
+                .then(data => {
+                    if (data && data.exists) window.location.replace("login.html");
+                })
+                .catch(() => {});
+        })();
+    </script>
+</body>
+</html>

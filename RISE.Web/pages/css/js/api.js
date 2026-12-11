@@ -146,12 +146,12 @@ function renderFarmerView(errorMessage = "") {
     mainContent.innerHTML = `${printDocumentHeader("Farmer Records Report", "Registered rice farmers and their information")}
         <div class="view-header">
             <div><h2>Farmer Registry</h2><p>Register, search and maintain rice farmer information.</p></div>
-            <div class="d-flex gap-2"><div class="dropdown"><button class="btn btn-outline-success dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-file-earmark-excel me-1"></i> Excel</button><ul class="dropdown-menu dropdown-menu-dark"><li><button class="dropdown-item" type="button" data-excel="farmers-export"><i class="bi bi-file-earmark-arrow-down me-2"></i>Export to Excel</button></li></ul></div><button class="btn btn-back" type="button" data-action="print"><i class="bi bi-printer me-1"></i> Print</button><button class="btn btn-success" type="button" data-action="register"><i class="bi bi-plus-lg me-1"></i> Register farmer</button></div>
+            <div class="d-flex gap-2"><button class="btn btn-back" type="button" data-excel="farmers-export"><i class="bi bi-file-earmark-excel me-1"></i> Export</button><button class="btn btn-back" type="button" data-action="print"><i class="bi bi-printer me-1"></i> Print</button><button class="btn btn-success" type="button" data-action="register"><i class="bi bi-plus-lg me-1"></i> Register farmer</button></div>
         </div>
         ${errorMessage ? `<div class="alert alert-danger">${escapeHtml(errorMessage)}</div>` : ""}
         <section class="content-panel">
             <form class="filter-bar" id="filterForm">
-                <input class="form-control" id="searchInput" type="search" placeholder="Search farmer name or Farmer ID">
+                <input class="form-control" id="searchInput" type="search" placeholder="Search farmer">
                 <select class="form-select" id="farmerSort">
                     <option value="name">Name (A–Z)</option>
                     <option value="newest">Newest to oldest</option>
@@ -178,6 +178,36 @@ function renderFarmerView(errorMessage = "") {
 function renderFarmers(errorMessage = "") {
     const body = document.getElementById("farmerTableBody");
     if (!body) return;
+    window.RISEPrint?.setContext("farmers", () => ({
+        title: "Farmer Information Record",
+        subtitle: "Registered rice farmers and their information",
+        reportType: "Farmer registry",
+        blocks: [{
+            title: "Farmer registration details",
+            emptyMessage: "No records available for the selected report criteria.",
+            columns: [
+                { key: "lastName", label: "Last name", width: "11%" },
+                { key: "firstName", label: "First name", width: "11%" },
+                { key: "middleName", label: "Middle name", width: "10%" },
+                { key: "contactNumber", label: "Contact number", width: "16%" },
+                { key: "barangay", label: "Barangay", width: "15%" },
+                { key: "municipality", label: "Municipality", width: "14%" },
+                { key: "province", label: "Province", width: "10%" },
+                { key: "status", label: "Status", align: "center", width: "13%" }
+            ],
+            rows: farmers.map(farmer => ({
+                lastName: farmer.lastName || farmer.fullName || "—",
+                firstName: farmer.firstName || "—",
+                middleName: farmer.middleName || "—",
+                contactNumber: farmer.contactNumber || "—",
+                barangay: farmer.barangay || "—",
+                municipality: farmer.municipality || "—",
+                province: farmer.province || "—",
+                status: farmer.isActive ? "Active" : "Archived"
+            }))
+        }]
+    }));
+
     if (errorMessage) {
         body.innerHTML = `<tr><td colspan="9" class="empty-state">${escapeHtml(errorMessage)}</td></tr>`;
         return;
@@ -203,37 +233,6 @@ function renderFarmers(errorMessage = "") {
             </td>
         </tr>`).join("");
     body.querySelectorAll("[data-action]").forEach(button => button.addEventListener("click", handleDynamicAction));
-
-    window.RISEPrint?.setContext("farmers", () => ({
-        title: "Farmer Information Record",
-        subtitle: "Registered rice farmers and their information",
-        meta: [
-            { label: "Report type", value: "Farmer registry" }
-        ],
-        blocks: [{
-            title: "Farmer registration details",
-            columns: [
-                { key: "lastName", label: "Last name" },
-                { key: "firstName", label: "First name" },
-                { key: "middleName", label: "Middle name" },
-                { key: "contactNumber", label: "Contact number" },
-                { key: "barangay", label: "Barangay" },
-                { key: "municipality", label: "Municipality" },
-                { key: "province", label: "Province" },
-                { key: "status", label: "Status", align: "center" }
-            ],
-            rows: farmers.map(farmer => ({
-                lastName: farmer.lastName || farmer.fullName || "—",
-                firstName: farmer.firstName || "—",
-                middleName: farmer.middleName || "—",
-                contactNumber: farmer.contactNumber || "—",
-                barangay: farmer.barangay || "—",
-                municipality: farmer.municipality || "—",
-                province: farmer.province || "—",
-                status: farmer.isActive ? "Active" : "Archived"
-            }))
-        }]
-    }));
 }
 
 function distributionStatusMeta(status) {
@@ -260,6 +259,10 @@ async function renderDistributionModule(errorMessage = "") {
         }
     }
 
+    const summaryFarmers = summaries.length;
+    const summaryBarangays = new Set(summaries.map(row => row.barangay).filter(Boolean)).size;
+    const summaryAssisted = summaries.filter(row => Number(row.totalDistributions || 0) > 0).length;
+
     mainContent.innerHTML = `
         <div class="view-header">
             <div><h2>Assistance Distribution</h2><p>Record assistance items for registered farmers and confirm when they are received.</p></div>
@@ -268,7 +271,7 @@ async function renderDistributionModule(errorMessage = "") {
         ${errorMessage ? `<div class="alert alert-danger">${escapeHtml(errorMessage)}</div>` : ""}
         <section class="content-panel">
             <form class="filter-bar" id="distributionFilter">
-                <input class="form-control" id="distributionSearch" type="search" placeholder="Search farmer name or Farmer ID">
+                <input class="form-control" id="distributionSearch" type="search" placeholder="Search farmer">
                 <select class="form-select" id="distributionSort">
                     <option value="name">Name (A–Z)</option>
                     <option value="newest">Newest to oldest</option>
@@ -276,6 +279,11 @@ async function renderDistributionModule(errorMessage = "") {
                 </select>
                 <button class="btn btn-success" type="submit"><i class="bi bi-search me-1"></i> Search</button>
             </form>
+            <div class="distribution-summary" aria-label="Distribution summary">
+                <div class="distribution-summary-item"><span class="distribution-summary-icon"><i class="bi bi-people"></i></span><span class="distribution-summary-label">Total Farmers</span><strong>${summaryFarmers.toLocaleString()}</strong></div>
+                <div class="distribution-summary-item"><span class="distribution-summary-icon"><i class="bi bi-geo-alt"></i></span><span class="distribution-summary-label">Total Baranggay</span><strong>${summaryBarangays.toLocaleString()}</strong></div>
+                <div class="distribution-summary-item"><span class="distribution-summary-icon"><i class="bi bi-check2-circle"></i></span><span class="distribution-summary-label">Total Farmers Assisted</span><strong>${summaryAssisted.toLocaleString()}</strong></div>
+            </div>
             <div id="distributionTableContainer" class="table-responsive">
                 <table class="table align-middle mb-0 farmers-table distribution-overview">
                     <colgroup>
@@ -456,7 +464,7 @@ async function renderFarmerDistributionHistory(farmerId) {
                 ${stats.map(stat => `<article class="stat-card stat-card-compact glass-card"><div class="stat-card-top"><span>${escapeHtml(stat.label)}</span></div><strong>${escapeHtml(stat.value)}</strong></article>`).join("")}
             </div>
             <form class="filter-bar" id="farmerHistoryFilter">
-                <input class="form-control" id="farmerHistorySearch" type="search" placeholder="Search supply or reference">
+                <input class="form-control" id="farmerHistorySearch" type="search" placeholder="Search supply or category">
                 <select class="form-select" id="farmerHistoryCategory">
                     <option value="">All categories</option>
                     ${categories.map(category => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("")}
@@ -491,7 +499,8 @@ async function renderFarmerDistributionHistory(farmerId) {
     document.getElementById("farmerHistoryPrint")?.addEventListener("click", () => window.RISEPrint?.print("farmerHistory"));
     window.RISEPrint?.setContext("farmerHistory", () => ({
         title: "Supply Distribution Record",
-        subtitle: farmerName,
+        subtitle: "Individual assistance transactions per farmer",
+        reportType: "Distribution history",
         featured: farmerName,
         featuredLabel: "Farmer",
         meta: [
@@ -500,12 +509,13 @@ async function renderFarmerDistributionHistory(farmerId) {
         ],
         blocks: [{
             title: "Individual assistance transactions",
+            emptyMessage: "No records available for the selected report criteria.",
             columns: [
-                { key: "date", label: "Distribution date" },
-                { key: "supply", label: "Supply item" },
-                { key: "category", label: "Category" },
-                { key: "quantity", label: "Quantity", align: "right" },
-                { key: "unit", label: "Unit", align: "center" }
+                { key: "date", label: "Distribution date", width: "18%" },
+                { key: "supply", label: "Assistance item", width: "30%" },
+                { key: "category", label: "Category", width: "20%" },
+                { key: "quantity", label: "Quantity", align: "right", width: "16%" },
+                { key: "unit", label: "Unit", align: "center", width: "16%" }
             ],
             rows: visibleHistoryRows.map(item => ({
                 date: item.distributionDate || "—",
@@ -1047,7 +1057,7 @@ let utilArchivedItemIds = new Set();
 let utilActiveTab = "to-monitor";
 const utilTabFilters = {
     "to-monitor": { search: "", barangay: "", status: "" },
-    "monitored": { search: "", barangay: "", status: "" }
+    "monitored": { search: "", barangay: "", status: "", date: "" }
 };
 let refreshUtilFarmerModal = null;
 
@@ -1109,7 +1119,7 @@ function openUtilizationFarmerModal(farmerId) {
     const itemCategories = [...new Set(items.map(item => item.categoryName).filter(Boolean))].sort(compareCategoriesLast);
     const itemYears = [...new Set(items.map(item => item.monitoringDate).filter(date => date && date !== "0001-01-01").map(date => String(date).slice(0, 4)))].sort().reverse();
     const monthOptions = [["01", "January"], ["02", "February"], ["03", "March"], ["04", "April"], ["05", "May"], ["06", "June"], ["07", "July"], ["08", "August"], ["09", "September"], ["10", "October"], ["11", "November"], ["12", "December"]].map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
-    const itemFilters = { month: "", year: "", category: "" };
+    const itemFilters = { month: "", year: "", category: "", date: "" };
     document.getElementById("utilizationFarmerModalHost")?.remove();
     const host = document.createElement("div");
     host.id = "utilizationFarmerModalHost";
@@ -1121,8 +1131,9 @@ function openUtilizationFarmerModal(farmerId) {
             <select class="form-select" id="utilItemMonth"><option value="">All Months</option>${monthOptions}</select>
             <select class="form-select" id="utilItemYear"><option value="">All Years</option>${itemYears.map(year => `<option value="${year}">${year}</option>`).join("")}</select>
             <select class="form-select" id="utilItemCategory"><option value="">All Categories</option>${itemCategories.map(category => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("")}</select>
+            <input class="form-control" id="utilItemDate" type="date" value="${escapeHtml(itemFilters.date)}" title="Monitored date" aria-label="Monitored date">
             <button class="btn btn-light" type="button" id="utilItemClear">Clear</button>
-            <span class="text-muted small align-self-center">Month / year / category</span>
+            <span class="text-muted small align-self-center">Month / year / category / date</span>
         </form>`}<div id="utilFarmerItems"></div></div>
         <div class="modal-footer"><button class="btn btn-light" type="button" data-bs-dismiss="modal">Close</button></div>
     </div></div></div>`;
@@ -1133,7 +1144,8 @@ function openUtilizationFarmerModal(farmerId) {
         const currentItems = utilRows.filter(row => Number(row.farmerId) === farmerId && (!pendingOnly || needsMonitoring(row)) &&
             (!itemFilters.category || row.categoryName === itemFilters.category) &&
             (!itemFilters.month || (row.monitoringDate && row.monitoringDate !== "0001-01-01" && String(row.monitoringDate).slice(5, 7) === itemFilters.month)) &&
-            (!itemFilters.year || (row.monitoringDate && row.monitoringDate !== "0001-01-01" && String(row.monitoringDate).slice(0, 4) === itemFilters.year))).sort((a, b) => {
+            (!itemFilters.year || (row.monitoringDate && row.monitoringDate !== "0001-01-01" && String(row.monitoringDate).slice(0, 4) === itemFilters.year)) &&
+            (!itemFilters.date || (row.monitoringDate && row.monitoringDate !== "0001-01-01" && String(row.monitoringDate) === itemFilters.date))).sort((a, b) => {
             const rank = item => item.utilizationMonitoringId === 0 ? 0 : (item.unreportedQuantity > 0 ? 1 : 2);
             const dateA = String(utilDistributionDates.get(Number(a.distributionId)) || "");
             const dateB = String(utilDistributionDates.get(Number(b.distributionId)) || "");
@@ -1194,13 +1206,19 @@ ${pendingOnly ? "" : `<td class="tc">${item.quantityUsed ?? "—"}</td>
         itemFilters.category = document.getElementById("utilItemCategory").value;
         renderFarmerItems();
     });
+    document.getElementById("utilItemDate")?.addEventListener("change", () => {
+        itemFilters.date = document.getElementById("utilItemDate").value;
+        renderFarmerItems();
+    });
     document.getElementById("utilItemClear")?.addEventListener("click", () => {
         itemFilters.month = "";
         itemFilters.year = "";
         itemFilters.category = "";
+        itemFilters.date = "";
         document.getElementById("utilItemMonth").value = "";
         document.getElementById("utilItemYear").value = "";
         document.getElementById("utilItemCategory").value = "";
+        document.getElementById("utilItemDate").value = "";
         renderFarmerItems();
     });
 
@@ -1215,11 +1233,13 @@ ${pendingOnly ? "" : `<td class="tc">${item.quantityUsed ?? "—"}</td>
 }
 
 async function renderUtilizationModule(errorMessage = "") {
-    const filters = utilTabFilters[utilActiveTab] || (utilTabFilters[utilActiveTab] = { search: "", barangay: "", status: "" });
+    const filters = utilTabFilters[utilActiveTab] || (utilTabFilters[utilActiveTab] = { search: "", barangay: "", status: "", date: "" });
     const search = document.getElementById("utilSearch")?.value.trim() ?? filters.search;
     const status = document.getElementById("utilStatus")?.value ?? filters.status;
+    const monitoredDate = utilActiveTab === "monitored" ? (document.getElementById("utilDate")?.value ?? filters.date ?? "") : "";
     filters.search = search;
     filters.status = status;
+    filters.date = monitoredDate;
 
     try {
         [utilRows, utilFarmers] = await Promise.all([api.get("/utilization"), api.get("/farmers")]);
@@ -1317,6 +1337,10 @@ async function renderUtilizationModule(errorMessage = "") {
                 if (status === "Partially Monitored") return group.monitoredCount > 0 && group.itemsToMonitor > 0;
                 return group.summary.label === status;
             }
+            if (utilActiveTab === "monitored" && monitoredDate) {
+                return group.items.some(item => item.monitoringDate && item.monitoringDate !== "0001-01-01" &&
+                    String(item.monitoringDate) === monitoredDate);
+            }
             return true;
         })
         .sort((a, b) => Number(b.overdue) - Number(a.overdue) ||
@@ -1335,7 +1359,8 @@ async function renderUtilizationModule(errorMessage = "") {
             <button class="btn btn-success">Filter</button>
         </form>` : `<form class="filter-bar" id="utilFilter">
             <input id="utilSearch" class="form-control" type="search" value="${escapeHtml(search)}" placeholder="Search farmer name or supply">
-                        <button class="btn btn-success">Filter</button>
+            <input id="utilDate" class="form-control" type="date" value="${escapeHtml(monitoredDate)}" title="Monitored date" aria-label="Monitored date">
+            <button class="btn btn-success">Filter</button>
         </form>`}<div class="table-responsive"><table class="table align-middle utilization-table">
             <thead><tr><th class="tl">Farmer Name</th><th class="tl">Barangay</th><th class="tc">${utilActiveTab === "monitored" ? "Items Monitored" : "Items to Monitor"}</th>${utilActiveTab === "monitored" ? `<th class="tc">Last Monitored</th>` : ""}<th class="tc">Status</th><th class="tc">Action</th></tr></thead>
             <tbody>${groups.length ? groups.map(group => `<tr>
@@ -1417,7 +1442,7 @@ async function renderSupplyModule(errorMessage = "") {
         ["stock-desc", "Stock: Highest to lowest"],
         ["stock-asc", "Stock: Lowest to highest"]
     ].map(([value, label]) => `<option value="${value}"${sort === value ? " selected" : ""}>${label}</option>`).join("");
-    mainContent.innerHTML = `${printDocumentHeader("Supply Management Report", "Assistance supplies and current stock levels")}<div class="view-header"><div><h2>Supply Management</h2><p>Track and manage stock of assistance supplies such as seeds, fertilizers, and tools.</p></div><div class="d-flex gap-2"><div class="dropdown"><button class="btn btn-outline-success dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-file-earmark-excel me-1"></i> Excel</button><ul class="dropdown-menu dropdown-menu-dark"><li><button class="dropdown-item" type="button" data-excel="supplies-export"><i class="bi bi-file-earmark-arrow-down me-2"></i>Export to Excel</button></li></ul></div><button class="btn btn-back" type="button" data-supply-action="print"><i class="bi bi-printer me-1"></i> Print</button><button class="btn btn-success" type="button" data-supply-action="add"><i class="bi bi-plus-lg me-1"></i> Add supply</button></div></div>
+    mainContent.innerHTML = `${printDocumentHeader("Supply Management Report", "Assistance supplies and current stock levels")}<div class="view-header"><div><h2>Supply Management</h2><p>Track and manage stock of assistance supplies such as seeds, fertilizers, and tools.</p></div><div class="d-flex gap-2"><button class="btn btn-back" type="button" data-excel="supplies-export"><i class="bi bi-file-earmark-excel me-1"></i> Export</button><button class="btn btn-back" type="button" data-supply-action="print"><i class="bi bi-printer me-1"></i> Print</button><button class="btn btn-success" type="button" data-supply-action="add"><i class="bi bi-plus-lg me-1"></i> Add supply</button></div></div>
         ${errorMessage ? `<div class="alert alert-danger">${escapeHtml(errorMessage)}</div>` : ""}
         <section class="content-panel"><form class="filter-bar" id="supplyFilter">
             <input id="supplySearch" class="form-control" type="search" value="${escapeHtml(search)}" placeholder="Search supply name or category">
@@ -1436,6 +1461,34 @@ async function renderSupplyModule(errorMessage = "") {
 function renderSupplies(errorMessage = "") {
     const body = document.getElementById("supplyTableBody");
     if (!body) return;
+    window.RISEPrint?.setContext("supplies", () => ({
+        title: "Inventory Report",
+        subtitle: "Assistance supplies and current stock levels",
+        reportType: "Supply inventory",
+        blocks: [{
+            title: "Supply inventory",
+            emptyMessage: "No records available for the selected report criteria.",
+            columns: [
+                { key: "name", label: "Supply name", width: "28%" },
+                { key: "category", label: "Category", width: "22%" },
+                { key: "quantity", label: "Available quantity", align: "right", width: "18%" },
+                { key: "unit", label: "Unit", align: "center", width: "12%" },
+                { key: "status", label: "Stock status", align: "center", width: "20%" }
+            ],
+            rows: visibleSupplyRows.map(supply => {
+                const quantity = Math.round(Number(supply.stockQuantity || 0));
+                return {
+                    name: supply.name || "—",
+                    category: supply.categoryName || "—",
+                    quantity: quantity.toLocaleString(),
+                    unit: supply.unitOfMeasure || "—",
+                    status: quantity <= 0 ? "Out of stock" : "In stock"
+                };
+            }),
+            totals: [{ value: `Total: ${visibleSupplyRows.length}`, colspan: 5 }]
+        }]
+    }));
+
     let visibleSupplyRows = [];
     if (errorMessage) {
         body.innerHTML = `<tr><td colspan="6" class="empty-state">${escapeHtml(errorMessage)}</td></tr>`;
@@ -1484,35 +1537,6 @@ function renderSupplies(errorMessage = "") {
         `;
     }).join("");
     body.querySelectorAll("[data-supply-action]").forEach(button => button.addEventListener("click", () => handleSupplyAction(button)));
-
-    window.RISEPrint?.setContext("supplies", () => ({
-        title: "Inventory Report",
-        subtitle: "Assistance supplies and current stock levels",
-        meta: [
-            { label: "Report type", value: "Supply inventory" }
-        ],
-        blocks: [{
-            title: "Supply inventory",
-            columns: [
-                { key: "name", label: "Supply name" },
-                { key: "category", label: "Category" },
-                { key: "quantity", label: "Available quantity", align: "right" },
-                { key: "unit", label: "Unit", align: "center" },
-                { key: "status", label: "Stock status", align: "center" }
-            ],
-            rows: visibleSupplyRows.map(supply => {
-                const quantity = Math.round(Number(supply.stockQuantity || 0));
-                return {
-                    name: supply.name || "—",
-                    category: supply.categoryName || "—",
-                    quantity: quantity.toLocaleString(),
-                    unit: supply.unitOfMeasure || "—",
-                    status: quantity <= 0 ? "Out of stock" : "In stock"
-                };
-            }),
-            totals: [{ value: `Total: ${visibleSupplyRows.length}`, colspan: 5 }]
-        }]
-    }));
 }
 
 async function showSupplySummary(supplyId) {
@@ -1678,7 +1702,6 @@ function seasonDateRange(seasonKey) {
 async function renderRiseReports() {
     const from=document.getElementById("riseReportFrom")?.value||"",to=document.getElementById("riseReportTo")?.value||"",barangay=document.getElementById("riseReportBarangay")?.value.trim()||"",type=document.getElementById("riseReportType")?.value.trim()||"",search=document.getElementById("riseReportSearch")?.value.trim().toLowerCase()||"",season=document.getElementById("riseReportSeason")?.value||"";
     let rows=[],stats=null,error="";
-    try{const p=new URLSearchParams();if(from)p.set("from",from);if(to)p.set("to",to);if(barangay)p.set("barangay",barangay);if(type)p.set("assistanceType",type);[rows,stats]=await Promise.all([api.get(`/reports/summary${p.size?`?${p}`:""}`),api.get("/reports/dashboard")]);}catch(e){error=e.message;}
     let activeSeason = "", pastSeasons = [], allSeasons = [], archivedRows = [], utilizationRows = [], seasonStartedAt = null, distCreated = new Map();
     try {
         const info = await api.get("/monitoring-season");
@@ -1689,36 +1712,42 @@ async function renderRiseReports() {
         pastSeasons = [...new Set([...archivedRows.map(row => row.seasonKey), ...allSeasons].filter(value => value && value !== activeSeason))].sort();
         if (!allSeasons.length) allSeasons = [activeSeason, ...pastSeasons];
     } catch {}
-    const allRows = [...rows];
-    if (!season && seasonStartedAt) {
-        try {
-            const distributions = await api.get("/distributions") || [];
-            distCreated = new Map(distributions.map(row => [Number(row.distributionId), row.createdAtUtc]));
-            rows = rows.filter(row => {
-                const created = distCreated.get(Number(row.distributionId));
-                return !created || parseApiDate(created) >= seasonStartedAt;
-            });
-        } catch {}
-    } else if (season) {
-        const range = seasonDateRange(season);
-        if (range) rows = rows.filter(row => {
-            const date = new Date(`${row.distributionDate}T00:00:00`);
-            return date >= range[0] && date <= range[1];
+    const effectiveSeason = season || activeSeason;
+    try {
+        const p=new URLSearchParams();if(from)p.set("from",from);if(to)p.set("to",to);if(barangay)p.set("barangay",barangay);if(type)p.set("assistanceType",type);if(effectiveSeason)p.set("season",effectiveSeason);
+        [rows,stats]=await Promise.all([api.get(`/reports/summary${p.size?`?${p}`:""}`),api.get("/reports/dashboard")]);
+    }catch(e){error=e.message;}
+    if (season && archivedRows.length) {
+        const archiveByItem = new Map(archivedRows
+            .filter(row => row.seasonKey === season)
+            .map(row => [Number(row.distributionItemId), row]));
+        rows = rows.map(row => {
+            const archived = archiveByItem.get(Number(row.distributionItemId));
+            if (!archived) return row;
+            return {
+                ...row,
+                used: row.used ?? archived.quantityUsed ?? null,
+                stocked: row.stocked ?? archived.quantityStillStocked ?? null,
+                disposed: row.disposed ?? archived.quantityDisposed ?? null
+            };
         });
     }
-    const effectiveSeason = season || activeSeason;
+    const allRows = [...rows];
+    const seasonFarmers = new Set(rows.map(row => row.farmer).filter(Boolean)).size;
+    try {
+        const distributions = await api.get("/distributions") || [];
+        distCreated = new Map(distributions.map(row => [Number(row.distributionId), row.createdAtUtc]));
+    } catch {}
     let reportToMonitor = 0;
     try {
         const [uRows, distributions] = await Promise.all([api.get("/utilization"), api.get("/distributions")]);
         utilizationRows = uRows || [];
         const dates = new Map((distributions || []).map(row => [Number(row.distributionId), row.distributionDate]));
-        const range = season ? seasonDateRange(effectiveSeason) : null;
         reportToMonitor = new Set((utilizationRows || [])
             .filter(row => {
                 const created = distCreated.get(Number(row.distributionId));
-                const date = dates.get(Number(row.distributionId));
-                const inSeason = range
-                    ? (date && new Date(`${date}T00:00:00`) >= range[0] && new Date(`${date}T00:00:00`) <= range[1])
+                const inSeason = season
+                    ? (created && (!seasonStartedAt || parseApiDate(created) < seasonStartedAt))
                     : (!seasonStartedAt || (created && parseApiDate(created) >= seasonStartedAt));
                 return inSeason && (row.utilizationMonitoringId === 0 || Number(row.unreportedQuantity) > 0);
             })
@@ -1754,24 +1783,24 @@ async function renderRiseReports() {
     const unitTotals = key => formatQuantityByUnit(rows.map(row => [classifyAssistance(row.item), row.unit, row[key]]), reportCategories);
     const reportCardIcons = ["bi-people", "bi-clipboard-check", "bi-box-seam", "bi-check2-circle", "bi-boxes", "bi-trash3"];
     const reportCards = [
-        { label: "Total Farmers Beneficiaries", value: stats?.totalFarmers, button: "View Farmers", action: "farmers" },
+        { label: "Total Farmers Beneficiaries", value: season ? seasonFarmers : (stats?.totalFarmers ?? seasonFarmers), button: "View Farmers", action: "farmers" },
         { label: "To Monitor", value: reportToMonitor, button: "Continue monitor", action: "utilization" },
         { label: "Total Quantity distributed", display: unitTotals("quantity"), button: "View details", action: "distributed" },
         { label: "Total quantity used", display: unitTotals("used"), button: "View", action: "used" },
         { label: "Still stocked", display: unitTotals("stocked"), button: "View supply", action: "supplies" },
         { label: "Disposed", display: unitTotals("disposed"), button: "View", action: "disposed" }
     ];
-    mainContent.innerHTML=`<div class="view-header"><div><h2>Reports and Analytics</h2><p>Gain insights into farm operations, supply distribution, and harvest performance through organized reports and data-driven analytics</p></div><div class="d-flex gap-2 align-items-center"><select id="riseReportSeason" class="form-select" style="width:auto;min-width:170px"><option value="">Present</option>${pastSeasons.map(value=>`<option value="${escapeHtml(value)}"${value===season?" selected":""}>${escapeHtml(formatSeasonLabel(value))}</option>`).join("")}</select><button class="btn btn-outline-success" id="printRiseReport"><i class="bi bi-printer me-1"></i> Print / Save PDF</button></div></div>
+    mainContent.innerHTML=`<div class="view-header"><div><h2>Reports and Analytics</h2><p>Gain insights into farm operations, supply distribution, and harvest performance through organized reports and data-driven analytics</p></div><div class="d-flex gap-2 align-items-center"><select id="riseReportSeason" class="form-select" style="width:auto;min-width:170px"><option value="">Present</option>${pastSeasons.map(value=>`<option value="${escapeHtml(value)}"${value===season?" selected":""}>${escapeHtml(formatSeasonLabel(value))}</option>`).join("")}</select><button class="btn btn-outline-success" id="printRiseReport"><i class="bi bi-printer me-1"></i> Print</button></div></div>
     ${error?`<div class="alert alert-danger">${escapeHtml(error)}</div>`:""}
     ${stats?`<section class="stat-grid card-duo">${reportCards.map((card, index) => `<article class="stat-card glass-card"><div class="stat-card-top"><span>${escapeHtml(card.label)}</span><span class="stat-card-icon" aria-hidden="true"><i class="bi ${reportCardIcons[index] || "bi-bar-chart"}"></i></span></div>${card.display ? `<div class="stat-card-value stat-card-value-detail">${card.display}</div>` : `<strong class="stat-card-value stat-card-number">${Number(card.value || 0).toLocaleString()}</strong>`}${card.button ? `<div class="stat-card-foot"><button class="stat-card-action" type="button" data-dashboard-card="${card.action}">${escapeHtml(card.button)}</button></div>` : ""}</article>`).join("")}</section>`:""}
     <section class="dashboard-grid pie-grid">
-      <article class="panel glass-panel"><div class="panel-header"><h3>Used supplies</h3></div><div class="chart-wrap"><canvas id="reportUsedPieChart"></canvas></div></article>
-      <article class="panel glass-panel"><div class="panel-header"><h3>Still stocked supplies</h3></div><div class="chart-wrap"><canvas id="reportStockedPieChart"></canvas></div></article>
-      <article class="panel glass-panel"><div class="panel-header"><h3>Disposed supplies</h3></div><div class="chart-wrap"><canvas id="reportDisposedPieChart"></canvas></div></article>
+      <article class="panel glass-panel"><div class="panel-header"><h3>Used assistance</h3></div><div class="chart-wrap"><canvas id="reportUsedPieChart"></canvas></div></article>
+      <article class="panel glass-panel"><div class="panel-header"><h3>Still stocked assistance</h3></div><div class="chart-wrap"><canvas id="reportStockedPieChart"></canvas></div></article>
+      <article class="panel glass-panel"><div class="panel-header"><h3>Disposed assistance</h3></div><div class="chart-wrap"><canvas id="reportDisposedPieChart"></canvas></div></article>
     </section>
     <section class="dashboard-grid analytics-grid">
-      <article class="panel glass-panel"><div class="panel-header"><h3>Supply Utilization Trends</h3></div><div class="chart-wrap"><canvas id="reportUsedLineChart"></canvas></div></article>
-      <article class="panel glass-panel"><div class="panel-header"><h3>Used items by category</h3></div><div class="chart-wrap"><canvas id="reportUsedCategoryChart"></canvas></div></article>
+      <article class="panel glass-panel"><div class="panel-header"><h3>Assistance Utilization Trends</h3></div><div class="chart-wrap"><canvas id="reportUsedLineChart"></canvas></div></article>
+      <article class="panel glass-panel"><div class="panel-header"><h3>Used assistance by category</h3></div><div class="chart-wrap"><canvas id="reportUsedCategoryChart"></canvas></div></article>
     </section>
     <section class="dashboard-grid analytics-grid">
       <article class="panel glass-panel"><div class="panel-header"><h3>Distribution by assistance type</h3></div><div class="table-responsive"><table class="table reports-type-table"><thead><tr><th class="tl">Assistance type</th><th class="tc">Records</th><th class="tc">Total quantity</th></tr></thead><tbody>${byType.length?byType.map(x=>`<tr><td class="tl">${escapeHtml(x.name)}</td><td class="tc">${x.records}</td><td class="tc">${x.quantity.toLocaleString()}</td></tr>`).join(""):`<tr><td colspan="3" class="empty-state">No records</td></tr>`}</tbody></table></div></article>
@@ -1842,18 +1871,17 @@ async function renderRiseReports() {
             : "Present season";
         return {
             title: "Statistical Report",
-            subtitle: "Assistance distribution and supply utilization",
+            subtitle: "Assistance distribution and utilization",
             landscape: true,
+            reportType: "Reports and analytics",
+            period: period,
             meta: [
-                { label: "Report type", value: "Reports and analytics" },
                 { label: "Cropping season", value: seasonLabel || "—" },
-                { label: "Reporting period", value: period },
-                { label: "Records included", value: filtered.length },
-                { label: "Season dropdown", value: document.getElementById("riseReportSeason")?.selectedOptions[0]?.textContent || "Present" }
+                { label: "Records included", value: filtered.length }
             ],
             blocks: [
                 { title: "Summary", fields: [
-                    ["Total Farmers Beneficiaries", stats?.totalFarmers ?? "—"],
+                    ["Total Farmers Beneficiaries", season ? seasonFarmers : (stats?.totalFarmers ?? seasonFarmers)],
                     ["Farmers to monitor", reportToMonitor],
                     ["Distribution items included", filtered.length],
                     ["Quantity distributed", quantityText("quantity")],
@@ -1862,7 +1890,7 @@ async function renderRiseReports() {
                     ["Quantity disposed", quantityText("disposed")]
                 ] },
                 { title: "Distribution by assistance type",
-                  columns: [{ key: "name", label: "Assistance type" }, { key: "records", label: "Records", align: "right" }, { key: "quantity", label: "Total quantity", align: "right" }],
+                  columns: [{ key: "name", label: "Assistance type", width: "50%" }, { key: "records", label: "Records", align: "right", width: "20%" }, { key: "quantity", label: "Total quantity", align: "right", width: "30%" }],
                   rows: byType,
                   totals: [
                       { value: "TOTAL", colspan: 1 },
@@ -1870,32 +1898,32 @@ async function renderRiseReports() {
                       { value: byType.reduce((sum, item) => sum + item.quantity, 0).toLocaleString(), align: "right" }
                   ] },
                 { title: "Distribution by barangay",
-                  columns: [{ key: "name", label: "Barangay" }, { key: "records", label: "Records", align: "right" }, { key: "quantity", label: "Total quantity", align: "right" }],
+                  columns: [{ key: "name", label: "Barangay", width: "50%" }, { key: "records", label: "Records", align: "right", width: "20%" }, { key: "quantity", label: "Total quantity", align: "right", width: "30%" }],
                   rows: byBarangay,
                   totals: [
                       { value: "TOTAL", colspan: 1 },
                       { value: byBarangay.reduce((sum, item) => sum + item.records, 0), align: "right" },
                       { value: byBarangay.reduce((sum, item) => sum + item.quantity, 0).toLocaleString(), align: "right" }
                   ] },
-                { title: "Supply utilization by category",
-                  columns: [{ key: "label", label: "Category and unit" }, { key: "used", label: "Quantity used", align: "right" }],
+                { title: "Assistance utilization by category",
+                  columns: [{ key: "label", label: "Category and unit", width: "60%" }, { key: "used", label: "Quantity used", align: "right", width: "40%" }],
                   rows: categoryLabels.map(label => ({ label, used: Number(usedByCategory.get(label) || 0).toLocaleString(undefined, { maximumFractionDigits: 3 }) })) },
                 { title: "Monthly utilization trend",
-                  columns: [{ key: "month", label: "Month" }, { key: "used", label: "Quantity used", align: "right" }],
+                  columns: [{ key: "month", label: "Month", width: "60%" }, { key: "used", label: "Quantity used", align: "right", width: "40%" }],
                   rows: usedMonths.map(month => ({ month, used: Number(usedMonthly.get(month) || 0).toLocaleString(undefined, { maximumFractionDigits: 3 }) })) },
                 { title: "Distribution records",
                   columns: [
-                      { key: "reference", label: "Reference no." },
-                      { key: "farmer", label: "Farmer" },
-                      { key: "barangay", label: "Barangay" },
-                      { key: "date", label: "Distribution date" },
-                      { key: "item", label: "Supply item" },
-                      { key: "category", label: "Category" },
-                      { key: "quantity", label: "Quantity", align: "right" },
-                      { key: "unit", label: "Unit", align: "center" },
-                      { key: "used", label: "Used", align: "right" },
-                      { key: "stocked", label: "Stocked", align: "right" },
-                      { key: "disposed", label: "Disposed", align: "right" }
+                      { key: "reference", label: "Reference no.", width: "11%" },
+                      { key: "farmer", label: "Farmer", width: "14%" },
+                      { key: "barangay", label: "Barangay", width: "11%" },
+                      { key: "date", label: "Distribution date", width: "11%" },
+                      { key: "item", label: "Assistance item", width: "14%" },
+                      { key: "category", label: "Category", width: "9%" },
+                      { key: "quantity", label: "Quantity", align: "right", width: "8%" },
+                      { key: "unit", label: "Unit", align: "center", width: "6%" },
+                      { key: "used", label: "Used", align: "right", width: "6%" },
+                      { key: "stocked", label: "Stocked", align: "right", width: "6%" },
+                      { key: "disposed", label: "Disposed", align: "right", width: "4%" }
                   ],
                   rows: filtered.map(row => ({
                       reference: row.distributionId ? `#${row.distributionId}` : "—",
@@ -2113,20 +2141,29 @@ function confirmMarkSeasonDone(activeSeason, newSeason, onConfirm) {
 async function openSeasonModal() {
     let seasonInfo = null;
     try { seasonInfo = await api.get("/monitoring-season"); } catch { seasonInfo = null; }
-    confirmMarkSeasonDone(seasonInfo?.activeSeason, "new season", () => showSeasonForm(seasonInfo));
+    if (!seasonInfo?.activeSeason) {
+        // First season for this account: nothing to archive, go straight to setup.
+        showSeasonForm(seasonInfo, true);
+        return;
+    }
+    confirmMarkSeasonDone(seasonInfo.activeSeason, "new season", () => showSeasonForm(seasonInfo));
 }
 
-function showSeasonForm(seasonInfo) {
+function showSeasonForm(seasonInfo, firstSeason = false) {
     const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    const currentYear = seasonInfo?.startYear || new Date().getFullYear();
-    const currentMonth = String(seasonInfo?.startMonth || new Date().getMonth() + 1).padStart(2, "0");
+    const today = new Date();
+    // Always default to the current month/year, even when replacing an existing season.
+    const currentYear = today.getFullYear();
+    const currentMonth = String(today.getMonth() + 1).padStart(2, "0");
     const monthOptions = monthNames.map((name, index) => `<option value="${String(index + 1).padStart(2, "0")}"${String(index + 1).padStart(2, "0") === currentMonth ? " selected" : ""}>${name}</option>`).join("");
     document.getElementById("seasonModalHost")?.remove();
     const host = document.createElement("div");
     host.id = "seasonModalHost";
     host.innerHTML = `<div class="modal fade" tabindex="-1"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form id="seasonForm">
-        <div class="modal-header"><h5 class="modal-title">Create new season</h5><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
-        <div class="modal-body"><p class="text-muted small">Current season: <strong>${escapeHtml(seasonInfo?.activeSeason || "—")}</strong>. Creating a new season archives the current monitoring records and starts fresh. Previous data stays saved and viewable.</p>
+        <div class="modal-header"><h5 class="modal-title">${firstSeason ? "Set up your first cropping season" : "Create new season"}</h5><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Close"></button></div>
+        <div class="modal-body"><p class="text-muted small">${firstSeason
+            ? "No season is active yet. Set one up before recording distributions; RISE will not decide the season for you."
+            : `Current season: <strong>${escapeHtml(seasonInfo?.activeSeason || "—")}</strong>. Creating a new season archives the current monitoring records and starts fresh. Previous data stays saved and viewable.`}</p>
             <div class="row g-3">
                 <div class="col-md-6"><label class="form-label">Cropping season</label><select class="form-select" name="seasonType" required><option value="Wet">Wet season</option><option value="Dry">Dry season</option></select></div>
                 <div class="col-md-6"><label class="form-label">Year</label><input class="form-control" name="seasonYear" type="number" min="2000" max="2100" value="${currentYear}" required></div>
@@ -2169,9 +2206,17 @@ function formatSeasonLabel(value) {
 function updateTopbarSeason() {
     api.get("/monitoring-season").then(info => {
         const el = document.getElementById("topbarSeason");
-        if (el && info?.activeSeason) {
+        if (!el) return;
+        if (info?.activeSeason) {
             el.innerHTML = `<i class="bi bi-calendar3 me-1"></i> ${escapeHtml(formatSeasonLabel(info.activeSeason))}`;
             el.title = `Current season: ${formatSeasonLabel(info.activeSeason)}`;
+            el.classList.remove("season-missing");
+            el.onclick = null;
+        } else {
+            el.innerHTML = `<i class="bi bi-calendar-plus me-1"></i> No season — Set up now`;
+            el.title = "Create your first cropping season before recording distributions.";
+            el.classList.add("season-missing");
+            el.onclick = () => openSeasonModal();
         }
     }).catch(() => {});
 }
@@ -2315,5 +2360,8 @@ initSidebarState();
 
 syncHeaderAddButton();
 updateTopbarSeason();
-renderRiseDashboard();
+const requestedView = new URLSearchParams(window.location.search).get("view");
+const validViews = ["dashboard", "farmers", "distribution", "supplies", "utilization", "history", "reports"];
+if (requestedView && validViews.includes(requestedView)) setView(requestedView);
+else renderRiseDashboard();
 document.getElementById("mainContent").classList.add("view-ready");

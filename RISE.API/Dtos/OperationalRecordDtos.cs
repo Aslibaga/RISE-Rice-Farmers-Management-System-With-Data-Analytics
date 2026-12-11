@@ -137,7 +137,7 @@ public sealed record FarmerDistributionSummaryDto(
     string Status,
     int TotalDistributions,
     decimal TotalItemsReceived,
-    DateOnly LastDistributionDate,
+    DateOnly? LastDistributionDate,
     int DistinctSuppliesCount);
 
 public sealed record FarmerDistributionSummaryWithItemsDto(
@@ -149,7 +149,7 @@ public sealed record FarmerDistributionSummaryWithItemsDto(
     string ContactNumber,
     int TotalDistributions,
     decimal TotalItemsReceived,
-    DateOnly LastDistributionDate,
+    DateOnly? LastDistributionDate,
     int DistinctSuppliesCount,
     IReadOnlyList<DistributionHistoryItemDto> History);
 

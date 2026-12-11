@@ -189,7 +189,6 @@ public class FarmersController : ControllerBase
 
         var farmer = new Farmer
         {
-            FullName = displayName,
             FirstName = request.FirstName?.Trim(),
             LastName = request.LastName?.Trim(),
             MiddleName = request.MiddleName?.Trim(),
@@ -251,7 +250,6 @@ public class FarmersController : ControllerBase
                 "Another active farmer with the same full name and contact number already exists.");
         }
 
-        farmer.FullName = displayName;
         farmer.FirstName = request.FirstName?.Trim();
         farmer.LastName = request.LastName?.Trim();
         farmer.MiddleName = request.MiddleName?.Trim();

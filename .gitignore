@@ -26,3 +26,8 @@ RISE.Desktop/win-unpacked/
 *.log
 *.tmp
 .DS_Store
+
+# Database backups may contain personal farmer data
+*.bak
+*.bak.*
+

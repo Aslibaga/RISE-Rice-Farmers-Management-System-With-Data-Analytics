@@ -32,7 +32,16 @@ public class RiseDbContext : DbContext
 
         modelBuilder.Entity<Farmer>(entity =>
         {
-            entity.Property(farmer => farmer.FullName).HasMaxLength(150);
+            // FullName is derived from the name parts by SQL Server; the app never writes it.
+            entity.Property(farmer => farmer.FullName)
+                .HasComputedColumnSql(
+                    "LTRIM(RTRIM(COALESCE([LastName], N'') + " +
+                    "CASE WHEN COALESCE([LastName], N'') <> N'' AND COALESCE([FirstName], N'') <> N'' THEN N', ' ELSE N' ' END + " +
+                    "COALESCE([FirstName], N'') + " +
+                    "CASE WHEN NULLIF(LTRIM(RTRIM(COALESCE([MiddleName], N''))), N'') IS NOT NULL " +
+                    "THEN N' ' + LTRIM(RTRIM([MiddleName])) ELSE N'' END))",
+                    stored: true)
+                .ValueGeneratedOnAddOrUpdate();
             entity.Property(farmer => farmer.FirstName).HasMaxLength(60);
             entity.Property(farmer => farmer.LastName).HasMaxLength(60);
             entity.Property(farmer => farmer.MiddleName).HasMaxLength(60);
@@ -215,8 +224,8 @@ public class RiseDbContext : DbContext
 
         modelBuilder.Entity<AppSetting>(entity =>
         {
+            // Seasons are office-wide; operational records remain per account.
             entity.HasIndex(setting => setting.Key).IsUnique();
-            entity.HasData(new AppSetting { AppSettingId = 1, Key = "ActiveSeason", Value = "2026-Wet" });
         });
 
         modelBuilder.Entity<Notification>(entity =>

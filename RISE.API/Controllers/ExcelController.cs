@@ -130,7 +130,6 @@ public sealed class ExcelController : ControllerBase
             new XlsxService.Column { Header = "Last Name", Width = 18 },
             new XlsxService.Column { Header = "First Name", Width = 18 },
             new XlsxService.Column { Header = "Middle Name", Width = 18 },
-            new XlsxService.Column { Header = "Full Name", Width = 28 },
             new XlsxService.Column { Header = "Display Name", Width = 28 },
             new XlsxService.Column { Header = "Contact Number", Width = 18 },
             new XlsxService.Column { Header = "Barangay", Width = 20 },
@@ -140,7 +139,7 @@ public sealed class ExcelController : ControllerBase
         };
         var rows = farmers.Select((farmer, index) => new object?[]
         {
-            index + 1, farmer.LastName, farmer.FirstName, farmer.MiddleName, farmer.FullName,
+            index + 1, farmer.LastName, farmer.FirstName, farmer.MiddleName,
             Farmer.BuildDisplayName(farmer.FirstName, farmer.LastName, farmer.MiddleName, farmer.FullName),
             farmer.ContactNumber, farmer.Barangay, farmer.Municipality, farmer.Province,
             farmer.IsActive ? "Active" : "Archived"
@@ -250,7 +249,6 @@ public sealed class ExcelController : ControllerBase
 
             _context.Farmers.Add(new Farmer
             {
-                FullName = fullName,
                 FirstName = Null(first),
                 LastName = last,
                 MiddleName = Null(middle),

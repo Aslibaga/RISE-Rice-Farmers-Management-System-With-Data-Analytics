@@ -22,43 +22,28 @@
         return escapeHtml(result === null || result === undefined ? "" : result);
     }
 
-    function generatedAt() {
-        return new Date().toLocaleString("en-PH", {
-            year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit"
-        });
-    }
-
-    function currentUser() {
-        try {
-            return (window.RISEAuth && window.RISEAuth.getUser()) || null;
-        } catch (error) {
-            return null;
-        }
+    function reportMonthYear() {
+        return new Date().toLocaleDateString("en-PH", { year: "numeric", month: "long" });
     }
 
     function header(documentData) {
-        const user = currentUser();
-        const preparedBy = documentData.preparedBy !== false && user && user.displayName ? user.displayName : "";
-        const meta = (documentData.meta || []).filter(row => row && row.value !== undefined && row.value !== null && row.value !== "");
-        const reference = documentData.reference
-            ? `<div class="print-doc-reference">Reference: ${escapeHtml(documentData.reference)}</div>`
-            : "";
+        const extra = (documentData.meta || [])
+            .filter(row => row && row.value !== undefined && row.value !== null && row.value !== "")
+            .map(row => `${escapeHtml(row.label)}: ${escapeHtml(String(row.value))}`)
+            .join("  ·  ");
         return `<header class="print-doc-header">
             <div class="print-doc-identity">
-                <div class="print-doc-brand">RISE &middot; Rice Information, Supply and Evaluation</div>
-                <div class="print-doc-system">Rice Farmer Assistance and Analytics System</div>
-                ${preparedBy ? `<div class="print-doc-officer">Prepared by: ${escapeHtml(preparedBy)}</div>` : ""}
+                <strong class="print-doc-brand">RISE</strong>
+                <span class="print-doc-system">Rice Information, Supply, and Evaluation System</span>
+                <span class="print-doc-system">Rice Farmer Assistance and Analytics System</span>
             </div>
-            <div class="print-doc-heading">
+            <div class="print-doc-report-info">
                 <h1>${escapeHtml(documentData.title || "Report")}</h1>
                 ${documentData.subtitle ? `<p class="print-doc-subtitle">${escapeHtml(documentData.subtitle)}</p>` : ""}
-                ${reference}
-                <div class="print-doc-date">Date generated: ${escapeHtml(generatedAt())}</div>
+                <p class="print-doc-date">${escapeHtml(reportMonthYear())}</p>
+                ${extra ? `<p class="print-doc-extra">${extra}</p>` : ""}
+                ${documentData.featured ? `<p class="print-doc-featured"><span>${escapeHtml(documentData.featuredLabel || "Recipient")}: </span><strong>${escapeHtml(documentData.featured)}</strong></p>` : ""}
             </div>
-            ${documentData.featured ? `<div class="print-doc-featured"><span>${escapeHtml(documentData.featuredLabel || "Recipient")}</span><strong>${escapeHtml(documentData.featured)}</strong></div>` : ""}
-            ${meta.length ? `<table class="print-doc-meta"><tbody>${meta.map(row =>
-                `<tr><th>${escapeHtml(row.label)}</th><td>${text(row.value, "—")}</td></tr>`
-            ).join("")}</tbody></table>` : ""}
         </header>`;
     }
 
@@ -81,12 +66,13 @@
         const head = `<thead><tr>${columns.map(column =>
             `<th${column.align ? ` class="print-align-${column.align}"` : ""}${column.width ? ` style="width:${escapeHtml(column.width)}"` : ""}>${escapeHtml(column.label)}</th>`
         ).join("")}</tr></thead>`;
-        const bodyRows = body.length
-            ? body.map(row => `<tr>${columns.map(column => {
-                const value = column.raw ? row[column.key] : text(row[column.key], "—");
-                return `<td${column.align ? ` class="print-align-${column.align}"` : ""}>${value}</td>`;
-            }).join("")}</tr>`).join("")
-            : `<tr><td class="print-empty" colspan="${columns.length}">${escapeHtml(settings.emptyMessage || "No records for the current selection.")}</td></tr>`;
+        if (!body.length) {
+            return `<div class="print-doc-empty">${escapeHtml(settings.emptyMessage || "No records available for the selected report criteria.")}</div>`;
+        }
+        const bodyRows = body.map(row => `<tr>${columns.map(column => {
+            const value = column.raw ? row[column.key] : text(row[column.key], "—");
+            return `<td${column.align ? ` class="print-align-${column.align}"` : ""}>${value}</td>`;
+        }).join("")}</tr>`).join("");
         const foot = settings.totals && settings.totals.length
             ? `<tfoot><tr>${settings.totals.map(total =>
                 `<td${total.align ? ` class="print-align-${total.align}"` : ""}${total.colspan ? ` colspan="${total.colspan}"` : ""}>${total.raw ? total.value : escapeHtml(total.value)}</td>`
@@ -149,6 +135,11 @@
         contexts.set(key, provider);
     }
 
+    function getContextData(key) {
+        const provider = contexts.get(key);
+        return typeof provider === "function" ? provider() : null;
+    }
+
     function print(key) {
         const provider = contexts.get(key);
         if (typeof provider !== "function") return false;
@@ -170,6 +161,7 @@
 
     window.RISEPrint = {
         setContext,
+        getContextData,
         print,
         compose,
         mount,

@@ -31,6 +31,15 @@ public sealed class DistributionsController : ControllerBase
         _notifications = notifications;
     }
 
+    private async Task<DateTime?> SeasonStartedAtAsync(CancellationToken ct)
+    {
+        var value = await _context.AppSettings.AsNoTracking()
+            .Where(setting => setting.Key == "SeasonStartedAtUtc")
+            .Select(setting => setting.Value)
+            .FirstOrDefaultAsync(ct);
+        return DateTime.TryParse(value, out var parsed) ? parsed : null;
+    }
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DistributionDto>>> GetDistributions(
         [FromQuery] string? search,
@@ -41,6 +50,8 @@ public sealed class DistributionsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var query = _context.Distributions.AsNoTracking().Where(d => d.Farmer.OwnerUserId == OwnerId).AsQueryable();
+        var seasonStart = await SeasonStartedAtAsync(cancellationToken);
+        if (seasonStart.HasValue) query = query.Where(d => d.CreatedAtUtc >= seasonStart.Value);
         if (farmerId.HasValue) query = query.Where(d => d.FarmerId == farmerId.Value);
         if (!string.IsNullOrWhiteSpace(barangay))
             query = query.Where(d => d.Farmer.Barangay != null && d.Farmer.Barangay.Contains(barangay));
@@ -163,6 +174,8 @@ public sealed class DistributionsController : ControllerBase
             .AsNoTracking()
             .Where(d => d.Farmer.IsActive && d.Farmer.OwnerUserId == OwnerId)
             .AsQueryable();
+        var seasonStart = await SeasonStartedAtAsync(cancellationToken);
+        if (seasonStart.HasValue) query = query.Where(d => d.CreatedAtUtc >= seasonStart.Value);
         if (!string.IsNullOrWhiteSpace(search))
         {
             query = query.Where(d =>
@@ -200,7 +213,7 @@ public sealed class DistributionsController : ControllerBase
                     GetFarmerDistributionStatus(list),
                     list.Count,
                     list.Sum(d => d.Items.Sum(i => i.Quantity)),
-                    list.Count > 0 ? list.Max(d => d.DistributionDate) : DateOnly.MinValue,
+                    list.Count > 0 ? list.Max(d => d.DistributionDate) : null,
                     list.SelectMany(d => d.Items).Select(i => i.SupplyId).Distinct().Count());
             })
             .ToList();
@@ -253,10 +266,12 @@ public sealed class DistributionsController : ControllerBase
             .FirstOrDefaultAsync(f => f.FarmerId == farmerId && f.OwnerUserId == OwnerId && f.IsActive, cancellationToken);
         if (farmer is null) return NotFound();
 
+        var historySeasonStart = await SeasonStartedAtAsync(cancellationToken);
         var distributions = await _context.Distributions
             .Include(d => d.Items).ThenInclude(i => i.Supply).ThenInclude(s => s.Category)
             .AsNoTracking()
             .Where(d => d.FarmerId == farmerId && d.Farmer.OwnerUserId == OwnerId)
+            .Where(d => !historySeasonStart.HasValue || d.CreatedAtUtc >= historySeasonStart.Value)
             .OrderByDescending(d => d.DistributionDate)
             .ThenByDescending(d => d.DistributionId)
             .ToListAsync(cancellationToken);
@@ -264,7 +279,7 @@ public sealed class DistributionsController : ControllerBase
         var totalItems = distributions.Sum(d => d.Items.Sum(i => i.Quantity));
         var lastDistribution = distributions.Count > 0
             ? distributions.Max(d => d.DistributionDate)
-            : DateOnly.FromDateTime(DateTime.UtcNow);
+            : (DateOnly?)null;
 
         // Build per-item history rows: one row per distribution item
         var itemIds = distributions.SelectMany(d => d.Items).Select(i => i.DistributionItemId).ToArray();
@@ -319,6 +334,13 @@ public sealed class DistributionsController : ControllerBase
         DistributionWriteDto request,
         CancellationToken cancellationToken)
     {
+        var activeSeason = await _context.AppSettings.AsNoTracking()
+            .Where(setting => setting.Key == "ActiveSeason")
+            .Select(setting => setting.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(activeSeason))
+            return Conflict("Set up a cropping season before recording distributions.");
+
         var invalidReferences = await ValidateReferencesAsync(request, cancellationToken);
         if (invalidReferences is not null)
         {

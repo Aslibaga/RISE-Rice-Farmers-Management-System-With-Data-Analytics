@@ -18,17 +18,23 @@ public class AuthController : ControllerBase
     private readonly IPasswordService _passwordService;
     private readonly ITokenService _tokenService;
     private readonly ILogger<AuthController> _logger;
+    private readonly LoginRateLimiter _rateLimiter;
+    private readonly IEmailSender _emailSender;
 
     public AuthController(
         RiseDbContext context,
         IPasswordService passwordService,
         ITokenService tokenService,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        LoginRateLimiter rateLimiter,
+        IEmailSender emailSender)
     {
         _context = context;
         _passwordService = passwordService;
         _tokenService = tokenService;
         _logger = logger;
+        _rateLimiter = rateLimiter;
+        _emailSender = emailSender;
     }
 
     [HttpGet("admin-exists")]
@@ -48,9 +54,17 @@ public class AuthController : ControllerBase
             return BadRequest(ModelState);
         }
 
-        // First account becomes Administrator; every subsequent account becomes a DA Officer.
-        // This allows many users to register while keeping a single full-access administrator.
+        // First account bootstrap is always allowed. Afterwards registration is restricted
+        // to administrators unless RISE_ALLOW_PUBLIC_REGISTRATION=true is explicitly set.
         var adminExists = await _context.UserRoles.AnyAsync(ur => ur.Role != null && ur.Role.Name == "Administrator", cancellationToken);
+        var publicRegistration = string.Equals(
+            Environment.GetEnvironmentVariable("RISE_ALLOW_PUBLIC_REGISTRATION"), "true", StringComparison.OrdinalIgnoreCase);
+        var isAdministrator = User?.Identity?.IsAuthenticated == true && User.IsInRole("Administrator");
+        if (adminExists && !publicRegistration && !isAdministrator)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden,
+                "Registration is restricted. Ask an administrator to create your account.");
+        }
         var assignedRoleName = adminExists ? "DA Officer" : "Administrator";
 
         if (!request.Password.Equals(request.ConfirmPassword, StringComparison.Ordinal))
@@ -158,6 +172,13 @@ public class AuthController : ControllerBase
         }
 
         var input = request.UsernameOrEmail.Trim();
+        var rateKey = $"{input}|{HttpContext.Connection.RemoteIpAddress}";
+        if (_rateLimiter.IsLocked(rateKey))
+        {
+            _logger.LogWarning("Login rate limit hit for {Input}.", input);
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                $"Too many failed attempts. Try again in {_rateLimiter.RemainingSeconds(rateKey)} seconds.");
+        }
 
         var user = await _context.Users
             .Include(u => u.UserRoles)
@@ -168,6 +189,7 @@ public class AuthController : ControllerBase
         if (user is null)
         {
             // Don't reveal whether the username/email exists
+            _rateLimiter.RecordFailure(rateKey);
             _logger.LogWarning("Login attempt for unknown user: {Input}", input);
             return Unauthorized("Invalid username or password.");
         }
@@ -180,10 +202,12 @@ public class AuthController : ControllerBase
 
         if (!_passwordService.VerifyPassword(request.Password, user.PasswordHash))
         {
+            _rateLimiter.RecordFailure(rateKey);
             _logger.LogWarning("Failed login attempt for user: {UserName}", user.UserName);
             return Unauthorized("Invalid username or password.");
         }
 
+        _rateLimiter.Clear(rateKey);
         user.LastLoginAtUtc = DateTime.UtcNow;
         await _context.SaveChangesAsync(cancellationToken);
 
@@ -464,17 +488,16 @@ public class AuthController : ControllerBase
 
         await _context.SaveChangesAsync(cancellationToken);
 
-        // In production, send an email with the reset link.
-        // For development, return the token so it can be tested directly.
         var resetLink = $"{Request.Scheme}://{Request.Host}/reset-password.html?token={resetToken}";
+        await _emailSender.SendPasswordResetAsync(user.Email, resetLink, cancellationToken);
 
+        // The reset link is never returned in the API response; that would let anyone
+        // who knows an email address take over the account.
+        if (string.Equals(Environment.GetEnvironmentVariable("RISE_DEV_RESET_LINK"), "true", StringComparison.OrdinalIgnoreCase))
+            _logger.LogInformation("Development reset link for {Email}: {ResetLink}", user.Email, resetLink);
         _logger.LogInformation("Password reset requested for user: {UserName}", user.UserName);
 
-        return Ok(new
-        {
-            message = "If an account exists for this email, a password reset link has been sent.",
-            resetLink // Remove in production when email is configured
-        });
+        return Ok(new { message = "If an account exists for this email, a password reset link has been sent." });
     }
 
     [HttpPost("reset-password")]

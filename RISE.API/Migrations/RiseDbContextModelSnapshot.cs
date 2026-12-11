@@ -16,7 +16,7 @@ partial class RiseDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261127133225_RemoveSupplyUnitCost";
+    public override string LastMigrationId => "20261209231846_AddSeasonStartKeys";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -49,14 +49,6 @@ partial class RiseDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("AppSettings");
-
-                b.HasData(
-                    new
-                    {
-                        AppSettingId = 1,
-                        Key = "ActiveSeason",
-                        Value = "2026-Wet"
-                    });
             });
 
         modelBuilder.Entity("RISE.API.Models.AssistanceProgram", b =>
@@ -262,8 +254,9 @@ partial class RiseDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("FullName")
                     .IsRequired()
-                    .HasMaxLength(150)
-                    .HasColumnType("nvarchar(150)");
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("nvarchar(450)")
+                    .HasComputedColumnSql("LTRIM(RTRIM(COALESCE([LastName], N'') + CASE WHEN COALESCE([LastName], N'') <> N'' AND COALESCE([FirstName], N'') <> N'' THEN N', ' ELSE N' ' END + COALESCE([FirstName], N'') + CASE WHEN NULLIF(LTRIM(RTRIM(COALESCE([MiddleName], N''))), N'') IS NOT NULL THEN N' ' + LTRIM(RTRIM([MiddleName])) ELSE N'' END))", true);
 
                 b.Property<bool>("IsActive")
                     .ValueGeneratedOnAdd()

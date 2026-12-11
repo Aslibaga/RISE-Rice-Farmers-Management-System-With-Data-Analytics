@@ -14,8 +14,16 @@ var dbConnection = Environment.GetEnvironmentVariable("RISE_DB_CONNECTION")
 builder.Services.AddDbContext<RiseDbContext>(options =>
     options.UseSqlServer(dbConnection));
 
-// JWT Authentication
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "RISE_Default_Secret_Key_Must_Be_Changed_In_Production_2026";
+// JWT Authentication -- secrets come from configuration/environment, never from hard-coded fallback.
+var jwtKey = builder.Configuration["Jwt:Key"];
+var placeholderKey = "RISE_Default_Secret_Key_Must_Be_Changed_In_Production_2026";
+if (string.IsNullOrWhiteSpace(jwtKey))
+    throw new InvalidOperationException("Jwt:Key is not configured. Set the Jwt__Key environment variable.");
+if (!builder.Environment.IsDevelopment() &&
+    (string.Equals(jwtKey, placeholderKey, StringComparison.Ordinal) || jwtKey.Length < 32))
+    throw new InvalidOperationException("A strong, non-default Jwt__Key must be configured outside Development.");
+if (builder.Environment.IsDevelopment() && string.Equals(jwtKey, placeholderKey, StringComparison.Ordinal))
+    Console.WriteLine("WARNING: Using the development JWT key. Set Jwt__Key before deployment.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -57,21 +65,25 @@ builder.Services.AddControllers();
 builder.Services.AddScoped<IPasswordService, PasswordService>();
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<RISE.API.Services.NotificationService>();
+builder.Services.AddSingleton<RISE.API.Services.LoginRateLimiter>();
+builder.Services.AddScoped<RISE.API.Services.IEmailSender, RISE.API.Services.EmailSenderService>();
 
 // CORS Configuration
 builder.Services.AddCors(options =>
 {
+    var configured = Environment.GetEnvironmentVariable("RISE_CORS_ORIGINS");
+    var origins = string.IsNullOrWhiteSpace(configured)
+        ? new[]
+        {
+            "http://localhost:5500", "http://127.0.0.1:5500",
+            "http://localhost:5501", "http://127.0.0.1:5501",
+            "http://localhost:5502", "http://127.0.0.1:5502",
+            "http://localhost:5503", "http://127.0.0.1:5503"
+        }
+        : configured.Split(';', ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     options.AddPolicy("FrontendDevelopment", policy =>
-        policy.WithOrigins(
-                "http://localhost:5500",
-                "http://127.0.0.1:5500",
-                "http://localhost:5501",
-                "http://127.0.0.1:5501",
-                "http://localhost:5502",
-                "http://127.0.0.1:5502",
-                "http://localhost:5503",
-                "http://127.0.0.1:5503"
-            )
+        policy.WithOrigins(origins.Append("null").ToArray()) // "null" = Electron file:// origin
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials()
@@ -95,6 +107,42 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+
+// Correlation id + centralized exception handling with structured logs.
+app.Use(async (context, next) =>
+{
+    var correlationId = context.Request.Headers["X-Correlation-Id"].FirstOrDefault()
+        ?? Guid.NewGuid().ToString("N");
+    context.Response.Headers["X-Correlation-Id"] = correlationId;
+    var logger = context.RequestServices.GetRequiredService<ILogger<Program>>();
+    using (logger.BeginScope(new Dictionary<string, object>
+    {
+        ["CorrelationId"] = correlationId,
+        ["Method"] = context.Request.Method,
+        ["Path"] = context.Request.Path.Value ?? ""
+    }))
+    {
+        try
+        {
+            await next();
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Unhandled exception for {Method} {Path}", context.Request.Method, context.Request.Path);
+            if (!context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    title = "Unexpected error",
+                    detail = "The request could not be completed. Contact the administrator with the correlation id.",
+                    correlationId
+                });
+            }
+        }
+    }
+});
 
 // CORS must run before controller endpoints.
 app.UseCors("FrontendDevelopment");
@@ -161,38 +209,40 @@ static void SeedDatabase(IServiceProvider serviceProvider)
         context.SaveChanges();
     }
 
-    // Seed default supplies if none exist
-    if (!context.Supplies.Any())
+    // No supplies are seeded. Each account adds its own supplies through Supply Management.
+    // No fixed default password. Bootstrap from RISE_ADMIN_PASSWORD, otherwise generate one once.
+    var configuredAdminPassword = Environment.GetEnvironmentVariable("RISE_ADMIN_PASSWORD");
+    var admin = context.Users
+        .FirstOrDefault(u => u.UserRoles.Any(ur => ur.Role.Name == "Administrator"));
+    if (admin is null)
     {
-        var category = context.SupplyCategories.FirstOrDefault(c => c.Name == "Seeds");
-        if (category is null)
-        {
-            category = new SupplyCategory { Name = "Seeds", Description = "Rice seeds and planting materials" };
-            context.SupplyCategories.Add(category);
-            context.SaveChanges();
-        }
-        context.Supplies.Add(new Supply { Name = "Certified Rice Seeds", UnitOfMeasure = "kg", StockQuantity = 1000, SupplyCategoryId = category.SupplyCategoryId, IsActive = true });
-        context.Supplies.Add(new Supply { Name = "Urea Fertilizer", UnitOfMeasure = "bag", StockQuantity = 500, SupplyCategoryId = category.SupplyCategoryId, IsActive = true });
-        context.SaveChanges();
-    }
-
-    // Seed default Administrator if none exists
-    if (!context.Users.Any(u => u.UserRoles.Any(ur => ur.Role.Name == "Administrator")))
-    {
-        var adminUser = new User
+        var bootstrapPassword = configuredAdminPassword ?? Guid.NewGuid().ToString("N")[..16];
+        admin = new User
         {
             UserName = "admin",
             Email = "admin@rise.gov.ph",
             DisplayName = "System Administrator",
-            PasswordHash = passwordService.HashPassword("Admin@123"),
+            PasswordHash = passwordService.HashPassword(bootstrapPassword),
             IsActive = true,
             CreatedAtUtc = DateTime.UtcNow
         };
-        context.Users.Add(adminUser);
+        context.Users.Add(admin);
         context.SaveChanges();
-
-        context.UserRoles.Add(new UserRole { UserId = adminUser.UserId, RoleId = adminRole.RoleId, AssignedAtUtc = DateTime.UtcNow });
+        context.UserRoles.Add(new UserRole { UserId = admin.UserId, RoleId = adminRole.RoleId, AssignedAtUtc = DateTime.UtcNow });
         context.SaveChanges();
+        if (configuredAdminPassword is null)
+            Console.WriteLine($"BOOTSTRAP ADMIN PASSWORD (save it now): {bootstrapPassword}");
+    }
+    else if (passwordService.VerifyPassword("Admin@123", admin.PasswordHash))
+    {
+        // Upgrade any legacy default-password administrator.
+        var replacement = configuredAdminPassword ?? Guid.NewGuid().ToString("N")[..16];
+        admin.PasswordHash = passwordService.HashPassword(replacement);
+        context.SaveChanges();
+        if (configuredAdminPassword is null)
+            Console.WriteLine($"LEGACY ADMIN PASSWORD REPLACED (save it now): {replacement}");
+        else
+            Console.WriteLine("Administrator password updated from RISE_ADMIN_PASSWORD.");
     }
 
     // Assign any legacy/seeded records to the administrator account.

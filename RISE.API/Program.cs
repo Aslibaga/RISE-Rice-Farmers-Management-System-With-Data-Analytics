@@ -5,6 +5,7 @@ using RISE.API.Data;
 using RISE.API.Models;
 using RISE.API.Services;
 using System.Text;
+using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -59,7 +60,11 @@ builder.Services.AddAuthorization(options =>
 });
 
 // Controllers
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    });
 
 // Custom services
 builder.Services.AddScoped<IPasswordService, PasswordService>();

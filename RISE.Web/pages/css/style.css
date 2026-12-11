@@ -2094,7 +2094,9 @@ input[name="quantity"].is-invalid { border-color: var(--danger) !important; }
 .distribution-items-table th:nth-child(5) { text-align: left; }
 .distribution-items-table .distribution-unit, .distribution-items-table .distribution-category { white-space: nowrap; }
 .target-controls { display: flex; align-items: flex-end; gap: 18px; }
-.target-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1 1 auto; }
+.target-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.target-field:first-child { flex: 1 1 auto; }
+.target-field:last-child { flex: 0 0 92px; padding-left: 18px; border-left: 1px solid var(--glass-border); }
 .target-label { font-size: 10px; font-weight: 700; color: var(--muted-white); letter-spacing: 0.06em; text-transform: uppercase; }
 .target-controls select, .target-controls input { width: 100%; min-height: 38px; }
 #profileModal dl.modal-body > dt, #profileModal dl.modal-body > dd { margin-bottom: 10px; }

@@ -567,6 +567,11 @@ async function openDistributionModal(mode, id) {
 
     const readOnly = mode === "view";
     const defaultDate = new Date().toISOString().slice(0, 10);
+    const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const monthOptions = monthNames.map((name, index) => `<option value="${String(index + 1).padStart(2, "0")}">${name}</option>`).join("");
+    const currentDate = new Date();
+    const defaultTargetMonth = String(currentDate.getMonth() + 1).padStart(2, "0");
+    const defaultTargetYear = currentDate.getFullYear();
     const supplyCategory = supplyId => supplies.find(s => Number(s.supplyId) === Number(supplyId))?.categoryName || "";
     const supplySelect = selectedId => `<option value="">Select assistance item...</option>${supplies.map(supply => `<option value="${supply.supplyId}" data-unit="${escapeHtml(supply.unitOfMeasure)}" data-category="${escapeHtml(supply.categoryName)}" data-stock="${supply.stockQuantity}"${Number(selectedId) === Number(supply.supplyId) ? " selected" : ""}>${escapeHtml(`${supply.name} (${supply.unitOfMeasure})`)}</option>`).join("")}`;
 
@@ -585,7 +590,16 @@ async function openDistributionModal(mode, id) {
             </dl>
             <h3 class="h6 mt-4 mb-2">Assistance items</h3>
             <div class="table-responsive"><table class="table distribution-items-table"><colgroup><col class="col-di-item"><col class="col-di-category"><col class="col-di-qty"><col class="col-di-unit"><col class="col-di-target"></colgroup><thead><tr><th>Assistance item</th><th>Category</th><th>Quantity</th><th>Unit</th><th>Target monitoring date</th></tr></thead><tbody>
-                ${(record?.items || []).map(item => `<tr><td>${escapeHtml(item.supplyName || supplies.find(s => s.supplyId === item.supplyId)?.name || "—")}</td><td>${escapeHtml(supplyCategory(item.supplyId) || "—")}</td><td>${escapeHtml(item.quantity ?? 0)}</td><td>${escapeHtml(item.unitOfMeasure || "—")}</td><td>${escapeHtml(item.targetMonitoringDate || "—")}</td></tr>`).join("")}
+                ${(record?.items || []).map(item => {
+                    let targetDisplay = "—";
+                    if (item.targetMonitoringDate) {
+                        const parts = String(item.targetMonitoringDate).split("-");
+                        if (parts.length >= 2) {
+                            targetDisplay = `${monthNames[Number(parts[1]) - 1] || parts[1]} ${parts[0]}`;
+                        }
+                    }
+                    return `<tr><td>${escapeHtml(item.supplyName || supplies.find(s => s.supplyId === item.supplyId)?.name || "—")}</td><td>${escapeHtml(supplyCategory(item.supplyId) || "—")}</td><td>${escapeHtml(item.quantity ?? 0)}</td><td>${escapeHtml(item.unitOfMeasure || "—")}</td><td>${escapeHtml(targetDisplay)}</td></tr>`;
+                }).join("")}
             </tbody></table></div>
         </div>` : `
         <div class="modal-body"><div class="row g-3">
@@ -681,7 +695,8 @@ async function openDistributionModal(mode, id) {
         const itemBody = document.getElementById("distributionItems");
         const appendItem = item => {
             const row = document.createElement("tr");
-            const targetDate = item?.targetMonitoringDate ? String(item.targetMonitoringDate) : defaultDate;
+            const targetDate = item?.targetMonitoringDate ? String(item.targetMonitoringDate) : `${defaultTargetYear}-${defaultTargetMonth}-01`;
+            const targetMonth = targetDate.slice(5, 7);
             row.innerHTML = `<td><select class="form-select" name="supplyId" required>${supplySelect(item?.supplyId)}</select></td>
                 <td class="distribution-category">${escapeHtml(supplyCategory(item?.supplyId) || "—")}</td>
                 <td><input class="form-control" name="quantity" type="number" min="0.001" step="0.001" value="${escapeHtml(item?.quantity ?? "")}" required>
@@ -689,10 +704,12 @@ async function openDistributionModal(mode, id) {
                     <div class="stock-feedback small" data-stock-feedback></div></td>
                 <td class="distribution-unit">${escapeHtml(item?.unitOfMeasure || "")}</td>
                 <td class="target-cell"><div class="target-controls">
-                    <div class="target-field"><span class="target-label">Target monitoring date</span><input class="form-control form-control-sm" name="targetMonitoringDate" type="date" value="${escapeHtml(targetDate)}" aria-label="Target monitoring date" title="Target monitoring date"></div>
+                    <div class="target-field"><span class="target-label">Month</span><select class="form-select form-select-sm" name="targetMonth" aria-label="Target month" title="Target month">${monthOptions}</select></div>
+                    <div class="target-field"><span class="target-label">Year</span><input class="form-control form-control-sm" name="targetYear" type="number" min="2000" max="2100" value="${escapeHtml(targetDate.slice(0, 4))}" aria-label="Target year" title="Target year"></div>
                 </div></td>
                 <td><button class="btn btn-sm btn-outline-danger" type="button" data-remove-item aria-label="Remove item"><i class="bi bi-trash"></i></button></td>`;
             itemBody.appendChild(row);
+            row.querySelector('[name="targetMonth"]').value = targetMonth;
             const select = row.querySelector('[name="supplyId"]');
             const quantityInput = row.querySelector('[name="quantity"]');
             const stockEl = row.querySelector("[data-stock-available]");
@@ -765,7 +782,7 @@ async function openDistributionModal(mode, id) {
             const items = rows.map(row => ({
                 supplyId: Number(row.querySelector('[name="supplyId"]').value),
                 quantity: Number(row.querySelector('[name="quantity"]').value),
-                targetMonitoringDate: row.querySelector('[name="targetMonitoringDate"]').value || null
+                targetMonitoringDate: `${row.querySelector('[name="targetYear"]').value}-${row.querySelector('[name="targetMonth"]').value}-01`
             }));
             if (new Set(items.map(item => item.supplyId)).size !== items.length) {
                 showToast("Each supply can only appear once in a distribution.", "danger");

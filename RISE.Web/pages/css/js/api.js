@@ -802,6 +802,13 @@ async function openDistributionModal(mode, id) {
                 showToast("Distribution saved.");
                 await renderDistributionModule();
                 await loadFarmers();
+                // Refresh the currently active view so all modules reflect the new data.
+                if (currentView === "dashboard") await renderRiseDashboard();
+                else if (currentView === "reports") await renderRiseReports();
+                else if (currentView === "farmers") { await renderFarmerView(); await loadFarmers(); }
+                else if (currentView === "supplies") await renderSupplyModule();
+                else if (currentView === "utilization") await renderUtilizationModule();
+                else if (currentView === "history") renderHistoryView();
             } catch (error) {
                 showToast(error.message, "danger");
                 submitBtn.disabled = false;

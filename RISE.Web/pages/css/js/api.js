@@ -968,22 +968,18 @@ function distributedPercentage(distributed, supplies) {
 }
 
 async function renderRiseDashboard() {
-    let dashboardErrors = [];
-    function showDashboardError(msg) { dashboardErrors.push(msg); }
     mainContent.innerHTML = `<div class="view-header"><div><p class="eyebrow">RICE FARMER ASSISTANCE</p><h2>Dashboard</h2><p>Live totals from farmer, distribution and utilization records.</p></div></div><div class="content-panel p-5">Loading dashboard data…</div>`;
     try {
         const d = await api.get("/reports/dashboard");
-        console.log("Dashboard data:", d);
         let seasonStartedAt = null;
         let allDistributions = [];
         try {
             const seasonInfo = await api.get("/monitoring-season");
-            console.log("Season info:", seasonInfo);
             if (seasonInfo?.startedAtUtc) seasonStartedAt = new Date(seasonInfo.startedAtUtc).getTime();
-        } catch (e) { console.error("Season fetch error:", e); showDashboardError("Season: " + e.message); }
-        try { allDistributions = await api.get("/distributions") || []; } catch (e) { console.error("Distributions fetch error:", e); showDashboardError("Distributions: " + e.message); }
+        } catch {}
+        try { allDistributions = await api.get("/distributions") || []; } catch {}
         let allSupplies = [];
-        try { allSupplies = await api.get("/supplies") || []; } catch (e) { console.error("Supplies fetch error:", e); showDashboardError("Supplies: " + e.message); }
+        try { allSupplies = await api.get("/supplies") || []; } catch {}
         const supplyCategory = new Map(allSupplies.map(supply => [Number(supply.supplyId), supply.categoryName || classifyAssistance(supply.name)]));
         const inSeason = row => !seasonStartedAt || new Date(parseApiDate(row.createdAtUtc)) >= seasonStartedAt;
         const distributedByUnit = [];
@@ -996,7 +992,6 @@ async function renderRiseDashboard() {
         let toMonitorFarmers = 0, overdueFarmers = 0, seasonStocked = 0, seasonDisposed = 0, seasonUsed = 0, seasonUnreported = 0, seasonRows = [];
         try {
             const utilizationRows = await api.get("/utilization") || [];
-            console.log("Utilization rows:", utilizationRows);
             const today = new Date().toISOString().slice(0, 10);
             seasonRows = utilizationRows.filter(row => seasonDistributionIds.has(Number(row.distributionId)));
             toMonitorFarmers = new Set(seasonRows
@@ -1015,7 +1010,7 @@ async function renderRiseDashboard() {
                 seasonUsed += Number(row.quantityUsed || 0);
             });
             seasonUnreported = seasonRows.reduce((sum, row) => sum + Number(row.unreportedQuantity || 0), 0);
-        } catch (e) { console.error("Utilization fetch error:", e); showDashboardError("Utilization: " + e.message); }
+        } catch {}
         const seasonTypeMap = new Map();
         const seasonBarangayMap = new Map();
         allDistributions.filter(inSeason).forEach(distribution => {
@@ -1037,7 +1032,7 @@ async function renderRiseDashboard() {
             { label: "Still stocked", display: formatQuantityByUnit(stockedByUnit, quantityCategories), button: "View supply", action: "supplies" },
             { label: "Disposed", display: formatQuantityByUnit(disposedByUnit, quantityCategories), button: "View", action: "disposed" }
         ];
-        mainContent.innerHTML = `<div class="view-header"><div><p class="eyebrow">RICE FARMER ASSISTANCE</p><h2>Dashboard</h2><p>Monitor your registered farms and farming activities.</p></div></div>` + (dashboardErrors.length ? `<div class="alert alert-danger"><strong>Some data could not be loaded:</strong><ul>${dashboardErrors.map(e => `<li>${escapeHtml(e)}</li>`).join("")}</ul><p class="small text-muted">Try logging out, clearing browser data, and logging in again.</p></div>` : "") + `<section class="stat-grid card-duo">${cards.map((card, index) => `<article class="stat-card glass-card"><div class="stat-card-top"><span>${escapeHtml(card.label)}</span><span class="stat-card-icon" aria-hidden="true"><i class="bi ${cardIcons[index] || "bi-bar-chart"}"></i></span></div>${card.display ? `<div class="stat-card-value stat-card-value-detail">${card.display}</div>` : `<strong class="stat-card-value stat-card-number">${Number(card.value || 0).toLocaleString()}</strong>`}${card.button || card.badge ? `<div class="stat-card-foot">${card.badge ? `<span class="stat-card-badge" title="Overdue farmers">${card.badge}</span>` : ""}${card.button ? `<button class="stat-card-action" type="button" data-dashboard-card="${card.action}">${escapeHtml(card.button)}</button>` : ""}</div>` : ""}</article>`).join("")}</section>
+        mainContent.innerHTML = `<div class="view-header"><div><p class="eyebrow">RICE FARMER ASSISTANCE</p><h2>Dashboard</h2><p>Monitor your registered farms and farming activities.</p></div></div><section class="stat-grid card-duo">${cards.map((card, index) => `<article class="stat-card glass-card"><div class="stat-card-top"><span>${escapeHtml(card.label)}</span><span class="stat-card-icon" aria-hidden="true"><i class="bi ${cardIcons[index] || "bi-bar-chart"}"></i></span></div>${card.display ? `<div class="stat-card-value stat-card-value-detail">${card.display}</div>` : `<strong class="stat-card-value stat-card-number">${Number(card.value || 0).toLocaleString()}</strong>`}${card.button || card.badge ? `<div class="stat-card-foot">${card.badge ? `<span class="stat-card-badge" title="Overdue farmers">${card.badge}</span>` : ""}${card.button ? `<button class="stat-card-action" type="button" data-dashboard-card="${card.action}">${escapeHtml(card.button)}</button>` : ""}</div>` : ""}</article>`).join("")}</section>
         <section class="dashboard-grid analytics-grid">
           <article class="panel glass-panel"><div class="panel-header"><h3>Assistance status</h3><button class="btn btn-sm btn-outline-success" type="button" id="viewNotReceivedBtn">View not yet received</button></div><div class="chart-wrap"><canvas id="riseFarmersChart"></canvas></div></article>
           <article class="panel glass-panel"><div class="panel-header"><h3>Distribution by assistance type</h3></div><div class="chart-wrap"><canvas id="riseTypeChart"></canvas></div></article>

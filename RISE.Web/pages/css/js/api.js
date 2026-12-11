@@ -20,7 +20,8 @@ const api = {
 };
 
 async function apiRequest(endpoint, options = {}) {
-    const url = `${API_BASE_URL}${endpoint}`;
+    const currentBase = window.RISE_API_BASE || "http://localhost:5000";
+    const url = `${currentBase}${endpoint}`;
     const method = options.method || "GET";
     const headers = new Headers(options.headers);
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
@@ -34,7 +35,10 @@ async function apiRequest(endpoint, options = {}) {
     try {
         response = await fetch(url, { ...options, headers });
     } catch (error) {
-        throw new Error(`Could not connect to the RISE API at ${API_BASE_URL}. Make sure the API is running.`);
+        const hint = window.location.protocol === "file:"
+            ? " Open the app through the API server instead: http://localhost:5000/index.html (do not double-click index.html in File Explorer)."
+            : "";
+        throw new Error(`Could not connect to the RISE API at ${currentBase}. Make sure the API is running.${hint}`);
     }
 
     if (response.status === 401) {

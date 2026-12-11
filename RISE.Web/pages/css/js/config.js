@@ -10,6 +10,14 @@
     try { configured = localStorage.getItem(STORAGE_KEY); } catch {}
     const candidate = (configured || DEFAULT_API_BASE).replace(/\/$/, "");
 
+    // Warn if the page is opened directly as a file (file://) instead of through the API server.
+    if (window.location.protocol === "file:") {
+        console.warn(
+            "RISE: Page opened via file://. API calls will be blocked by CORS. " +
+            "Open the app through the API server instead: http://localhost:5000/index.html"
+        );
+    }
+
     async function testConnection(baseUrl) {
         try {
             const controller = new AbortController();
